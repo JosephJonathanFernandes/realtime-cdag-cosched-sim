@@ -78,3 +78,16 @@ Explicitly deferred to later milestones:
   A `Pending` task `v` transitions to `Ready` at most once when its guard is `True`, all non-pruned mandatory AND-edges (`or_group_branch_id == nullopt`) are delivered, and for each bound OR-group `(v, c)`, `c` is resolved and the single edge matching `(c, X_c)` is delivered.
 - **Pre-Sampled Paired-Seed Outcomes:**
   `sample_branch_outcomes(dag, seed)` pre-samples branch outcomes sorted by ascending `TaskId` via `std::mt19937_64(seed)` so every scheduler sees identical runtime branch realizations for fair comparisons.
+
+## 6. Milestone 5 Design Decisions (Urgency Analysis, Baselines & Branch-Adaptive Co-Scheduling)
+
+- **Priority Estimate Semantics:**
+  All backward-propagated quantities (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`) in `src/urgency.cpp` are **zero-contention, critical-path-derived scheduling priority estimates** — they are NOT guaranteed feasible start/completion times under competing jobs or shared CPU/network contention. `TaskUrgency` explicitly separates `w_rem_us` (including `C_v`) from `w_after_us` (`w_rem_us - C_v`).
+- **Literature-Inspired Baseline Adaptations (`co_schedulers.hpp`):**
+  All baselines (`B1` G-EDF+FIFO, `B2` G-EDF+EDF-Net, `B3` CPF+CP-Net, `B4` HLF+FIFO, `B5` Static-CAE CPU+Net) are standardized to this simulator's non-preemptive, shared-channel execution model rather than claimed as faithful reproductions of preemptive or offline papers.
+- **Branch-Adaptive Hypothesis (`P1-Core` vs. `P1-Backlog`):**
+  Framed strictly as a testable research hypothesis, not claimed optimal or proven novel:
+  - `P1-Core` (`alpha == 0.0`): recomputes active-subgraph `DAGUrgencyTable` upon `on_branch_resolved()` and compares exact integer `LST^dyn(v)` (CPU) and `LMS^dyn(e)` (network).
+  - `P1-Backlog` (`alpha > 0.0`): experimental extension ranking ready CPU tasks by `LST^dyn(v) - alpha * Q_net(t, v)`, where `Q_net(t, v) = 0` for sinks and otherwise `min_channel_residual_us(now) + sum(T_ser(e'))` over queued messages with `LMS^dyn(e') <= LMS^dyn(e*(v))`.
+- **Policy-Agnostic Engine Hooks:**
+  `SimulationEngine` passes neutral notifications (`on_job_registered`, `on_branch_resolved`, `on_network_state_update`) and queries `pending_messages()` without embedding any policy-specific branching.
