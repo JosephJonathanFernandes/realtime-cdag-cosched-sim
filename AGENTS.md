@@ -15,7 +15,7 @@ cmake --build build
 # Full CTest suite (m1_tests, m2_tests, m3_tests)
 ctest --test-dir build --output-on-failure
 # Standalone strict compiler check (no CMake/GoogleTest needed)
-g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/simulation_engine.cpp
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/urgency.cpp src/workload_generator.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/co_schedulers.cpp src/simulation_engine.cpp
 ```
 
 ## Toolchain Gotchas
@@ -33,12 +33,17 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/branch_manager.hpp`, `src/branch_manager.cpp` | `ConditionalBranchManager`, guard evaluation, `sample_branch_outcomes()` |
 | `include/sim/cpu_manager.hpp`, `src/cpu_manager.cpp` | Non-preemptive multi-core allocation, ownership checks, overlap verification |
 | `include/sim/network_manager.hpp`, `src/network_manager.cpp` | Overflow-safe `compute_serialization_time_us()`, pipelined channel manager |
+| `include/sim/urgency.hpp`, `src/urgency.cpp` | Backward-propagated `W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`, `hop_level` |
+| `include/sim/workload_generator.hpp`, `src/workload_generator.cpp` | Seeded c-DAG generator (CCR, load, asymmetry, topology) |
+| `src/experiment_runner.cpp` | Paired-seed sweep CLI (`exp_runner.exe`) & Gantt trace exporter |
+| `analysis/analyze_results.py` | Matplotlib/NetworkX plots & empirical `summary_report.md` |
 | `include/sim/event.hpp` | Deterministic min-heap `EventQueue` (ranks `1..4`) |
 | `include/sim/cpu_scheduler.hpp`, `src/fifo_scheduler.cpp` | `ICPUScheduler` interface & `FIFOScheduler` |
 | `include/sim/edf_scheduler.hpp`, `src/edf_scheduler.cpp` | `GlobalEDFScheduler` baseline (5-key tie-breaking) |
 | `include/sim/network_scheduler.hpp`, `src/fifo_network_scheduler.cpp` | `INetworkScheduler` interface & `FIFONetworkScheduler` |
+| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | Baselines (EDF-Net, CPF, HLF, Static-CAE), `P1-Core`, and `P1-Backlog` |
 | `include/sim/simulation_engine.hpp`, `src/simulation_engine.cpp` | Two-Phase timestamp drain engine, job/message/network metrics |
-| `tests/m1_tests.cpp`..`m4_tests.cpp` | GoogleTest suites for M1–M4 |
+| `tests/m1_tests.cpp`..`m6_tests.cpp` | GoogleTest suites for M1–M6 |
 | `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M3 |
 
 ## Non-Negotiable Invariants
@@ -49,7 +54,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 - **Two-Phase timestamp drain:** Drain all events at `now_us` in rank order (`JobRelease=1`, `TaskComplete=2`, `MsgChannelFree=3`, `MsgDelivered=4`), including newly emitted `now_us` events, before dispatching resources.
 - **Policy-agnostic engine:** Never embed scheduler-specific priority logic inside `SimulationEngine`; extend via `ICPUScheduler` or `INetworkScheduler`.
 - **Continue-on-miss:** Never abort jobs when `t > d_k`; `F_k <= d_k` is on-time, `F_k > d_k` is a miss.
-- **Milestone boundaries:** Do not implement future milestone features (M5 priority heuristics/co-scheduler, M6 experiment runner) without explicit approval.
+- **Milestone boundaries:** Keep core simulator invariants intact when extending sweeps or analysis scripts.
 - **Never claim unexecuted tests passed:** Report exact command output verbatim.
 
 ## Where Detailed Workflows Live

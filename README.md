@@ -10,9 +10,9 @@ Discrete-event C++17 simulator for investigating real-time co-scheduling and bra
 - [x] **Milestone 1 (Phase 4):** Basic DAG model, static validation (Kahn acyclicity), task-first edge construction, timestamp overflow guards, non-preemptive multi-core `CPUResourceManager` with ownership checks, deterministic Two-Phase `EventQueue`/`SimulationEngine`, `ICPUScheduler` + `FIFOScheduler`, and 27 GoogleTest correctness tests.
 - [x] **Milestone 2:** Deadlines (`D_k`, `d_k = R_k + D_k` with overflow checks), tardiness & DMR metrics, continue-on-miss execution, `GlobalEDFScheduler` baseline, and 10 GoogleTest correctness tests.
 - [x] **Milestone 3:** Pipelined shared network channel (`T_ser = ceil(M * 1e6 / B)` + propagation latency `L`), bandwidth validation (`B > 0`), `NetworkResourceManager`, `INetworkScheduler` + `FIFONetworkScheduler`, network metrics, and 13 GoogleTest correctness tests.
-- [x] **Milestone 4:** Conditional DAGs, conjunctive guard predicates, causal/OR-group validation, `ConditionalBranchManager`, pre-sampled paired-seed outcomes, AND/OR joins, deferred correlated edges, branch pruning, and GoogleTest correctness tests.
-- [ ] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `LCT`, `LST`, `LMD`, `LMS`), worked-example tests, `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
-- [ ] **Milestone 6:** Multi-regime paired-seed experiments, Python/Matplotlib analysis, and technical write-up.
+- [x] **Milestone 4:** Conditional DAGs, conjunctive guard predicates, causal/OR-group validation, `ConditionalBranchManager`, pre-sampled paired-seed outcomes, AND/OR joins, deferred correlated edges, branch pruning, and 9 GoogleTest correctness tests.
+- [x] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`), worked-example verification tests, baseline schedulers (B2–B5), `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
+- [x] **Milestone 6:** Seeded conditional DAG workload generator, paired-seed experiment CLI runner (`exp_runner`), Python/Matplotlib/NetworkX analysis pipeline (`analysis/analyze_results.py`), 6 figures, and empirical summary report.
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
@@ -23,6 +23,15 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+## Run Experiments & Generate Plots
+
+```powershell
+$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+.\build\exp_runner.exe --seeds 30 --jobs 60 --out results\sweep_results.csv --gantt results\gantt_trace.csv
+python analysis\analyze_results.py
+```
+
 ## Documentation
 
-- [Specification Notes (Phase 3.1 Clarifications)](docs/SPEC_NOTES.md)
+- [Specification Notes (M1–M5 Decisions)](docs/SPEC_NOTES.md)
+- [Empirical Experiment Summary](results/summary_report.md)
