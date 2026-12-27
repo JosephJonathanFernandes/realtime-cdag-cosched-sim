@@ -1,0 +1,302 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "sim/co_schedulers.hpp"
+#include "sim/cpu_scheduler.hpp"
+#include "sim/edf_scheduler.hpp"
+#include "sim/network_scheduler.hpp"
+#include "sim/simulation_engine.hpp"
+#include "sim/workload_generator.hpp"
+
+namespace {
+
+using namespace sim;
+
+struct SweepPoint {
+    std::string sweep_name;
+    WorkloadConfig cfg;
+};
+
+struct PolicyBundle {
+    std::string name;
+    std::unique_ptr<BranchAdaptiveSharedState> shared;
+    std::unique_ptr<ICPUScheduler> cpu;
+    std::unique_ptr<INetworkScheduler> net;
+};
+
+PolicyBundle make_policy(const std::string& name) {
+    PolicyBundle b;
+    b.name = name;
+    if (name == "B1_GEDF_FIFO") {
+        b.cpu = std::make_unique<GlobalEDFScheduler>();
+        b.net = std::make_unique<FIFONetworkScheduler>();
+    } else if (name == "B2_GEDF_EDFNet") {
+        b.cpu = std::make_unique<GlobalEDFScheduler>();
+        b.net = std::make_unique<EDFNetworkScheduler>();
+    } else if (name == "B3_CPF_CPNet") {
+        b.cpu = std::make_unique<CriticalPathCPUScheduler>();
+        b.net = std::make_unique<CriticalPathNetworkScheduler>();
+    } else if (name == "B4_HLF_FIFO") {
+        b.cpu = std::make_unique<HighestLevelCPUScheduler>();
+        b.net = std::make_unique<FIFONetworkScheduler>();
+    } else if (name == "B5_StaticCAE") {
+        b.cpu = std::make_unique<StaticCAECPUScheduler>();
+        b.net = std::make_unique<StaticCAENetworkScheduler>();
+    } else if (name == "P1_Core_a0") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<BranchAdaptiveCPUScheduler>(0.0, b.shared.get());
+        b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
+    } else if (name == "P1_Backlog_a05") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<BranchAdaptiveCPUScheduler>(0.5, b.shared.get());
+        b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
+    } else if (name == "P1_Backlog_a10") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<BranchAdaptiveCPUScheduler>(1.0, b.shared.get());
+        b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
+    } else {
+        throw std::invalid_argument("Unknown policy: " + name);
+    }
+    return b;
+}
+
+double compute_cpu_utilization(const SimulationResult& res, std::uint32_t num_cores) {
+    if (res.makespan_us <= 0 || num_cores == 0) {
+        return 0.0;
+    }
+    long double busy = 0.0L;
+    for (const auto& iv : res.cpu_history) {
+        busy += static_cast<long double>(iv.end_us - iv.start_us);
+    }
+    const long double cap =
+        static_cast<long double>(num_cores) * static_cast<long double>(res.makespan_us);
+    return static_cast<double>(busy / cap);
+}
+
+void write_gantt_trace(const std::string& gantt_path) {
+    WorkloadConfig cfg;
+    cfg.num_jobs = 4;
+    cfg.num_cores = 2;
+    cfg.target_utilization = 0.90;
+    cfg.target_ccr = 1.5;
+    cfg.branch_asymmetry = 6.0;
+    cfg.light_branch_prob = 0.5;
+    cfg.deadline_slack_factor = 1.15;
+    cfg.correlated_topology = true;
+
+    const auto jobs = generate_workload(cfg, 1007);
+    std::ofstream out(gantt_path);
+    if (!out) {
+        throw std::runtime_error("Cannot open Gantt output: " + gantt_path);
+    }
+    out << "policy,resource_type,resource_id,job_id,label,start_us,end_us,delivery_us\n";
+
+    for (const std::string pol_name : {"B5_StaticCAE", "P1_Core_a0"}) {
+        PolicyBundle pb = make_policy(pol_name);
+        SimulationEngine eng(cfg.num_cores, *pb.cpu, cfg.bandwidth_bps, *pb.net, 1);
+        for (const auto& j : jobs) {
+            eng.add_dag(j.dag, j.outcomes);
+        }
+        const SimulationResult res = eng.run();
+        for (const auto& iv : res.cpu_history) {
+            out << pol_name << ",CPU," << iv.core_id << "," << iv.job_id << ","
+                << "J" << iv.job_id << ":T" << iv.task_id << ","
+                << iv.start_us << "," << iv.end_us << "," << iv.end_us << "\n";
+        }
+        for (const auto& iv : res.network_history) {
+            out << pol_name << ",NET," << iv.channel_id << "," << iv.job_id << ","
+                << "J" << iv.job_id << ":" << iv.src_task_id << "->" << iv.dst_task_id << ","
+                << iv.start_us << "," << iv.ser_end_us << "," << iv.delivery_us << "\n";
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    std::size_t num_seeds = 30;
+    std::size_t num_jobs = 60;
+    std::uint64_t seed_base = 1000;
+    std::string out_csv = "results/sweep_results.csv";
+    std::string gantt_csv = "results/gantt_trace.csv";
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--seeds" && i + 1 < argc) {
+            num_seeds = static_cast<std::size_t>(std::stoull(argv[++i]));
+        } else if (arg == "--jobs" && i + 1 < argc) {
+            num_jobs = static_cast<std::size_t>(std::stoull(argv[++i]));
+        } else if (arg == "--out" && i + 1 < argc) {
+            out_csv = argv[++i];
+        } else if (arg == "--gantt" && i + 1 < argc) {
+            gantt_csv = argv[++i];
+        } else if (arg == "--help") {
+            std::cout << "Usage: exp_runner [--seeds N] [--jobs K] [--out PATH] [--gantt PATH]\n";
+            return 0;
+        }
+    }
+
+    const std::filesystem::path out_parent = std::filesystem::path(out_csv).parent_path();
+    if (!out_parent.empty()) {
+        std::filesystem::create_directories(out_parent);
+    }
+    const std::filesystem::path gantt_parent = std::filesystem::path(gantt_csv).parent_path();
+    if (!gantt_parent.empty()) {
+        std::filesystem::create_directories(gantt_parent);
+    }
+
+    const std::vector<std::string> policies = {
+        "B1_GEDF_FIFO",
+        "B2_GEDF_EDFNet",
+        "B3_CPF_CPNet",
+        "B4_HLF_FIFO",
+        "B5_StaticCAE",
+        "P1_Core_a0",
+        "P1_Backlog_a05",
+        "P1_Backlog_a10"
+    };
+
+    std::vector<SweepPoint> points;
+    auto base_cfg = [&]() {
+        WorkloadConfig c;
+        c.num_jobs = num_jobs;
+        c.num_cores = 4;
+        c.bandwidth_bps = 1'000'000;
+        c.target_utilization = 0.85;
+        c.target_ccr = 1.5;
+        c.branch_asymmetry = 5.0;
+        c.light_branch_prob = 0.5;
+        c.prop_latency_us = 10;
+        c.deadline_slack_factor = 1.25;
+        c.correlated_topology = true;
+        return c;
+    };
+
+    // Sweep A: Communication-to-Computation Ratio (CCR)
+    for (double ccr : {0.1, 1.0, 3.0, 5.0}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = ccr;
+        points.push_back({"A_CCR", c});
+    }
+    // Sweep B: Utilization & Overload (0.40 .. 1.30)
+    for (double u : {0.40, 0.70, 0.95, 1.15, 1.30}) {
+        WorkloadConfig c = base_cfg();
+        c.target_utilization = u;
+        points.push_back({"B_Utilization", c});
+    }
+    // Sweep C: Branch Asymmetry Ratio (1:1, 3:1, 10:1)
+    for (double rho : {1.0, 3.0, 10.0}) {
+        WorkloadConfig c = base_cfg();
+        c.branch_asymmetry = rho;
+        points.push_back({"C_Asymmetry", c});
+    }
+    // Sweep D: CPU Core Scaling (2, 4, 8)
+    for (std::uint32_t m : {2u, 4u, 8u}) {
+        WorkloadConfig c = base_cfg();
+        c.num_cores = m;
+        points.push_back({"D_Cores", c});
+    }
+    // Sweep E: Topology Ablation (simple if-else vs. correlated parallel branch)
+    for (bool corr : {false, true}) {
+        WorkloadConfig c = base_cfg();
+        c.correlated_topology = corr;
+        points.push_back({"E_Topology", c});
+    }
+
+    std::ofstream out(out_csv);
+    if (!out) {
+        std::cerr << "Failed to open output CSV: " << out_csv << "\n";
+        return 1;
+    }
+    out << "sweep,seed,num_cores,target_u,target_ccr,branch_asymmetry,correlated,policy,"
+           "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
+           "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
+           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,wall_time_us\n";
+    out << std::fixed << std::setprecision(6);
+
+    const std::size_t total_runs = points.size() * num_seeds * policies.size();
+    std::cout << "Running " << points.size() << " configs x " << num_seeds
+              << " seeds x " << policies.size() << " policies = " << total_runs
+              << " simulations...\n";
+
+    for (const SweepPoint& sp : points) {
+        for (std::size_t s = 0; s < num_seeds; ++s) {
+            const std::uint64_t seed = seed_base + s;
+            const auto jobs = generate_workload(sp.cfg, seed);
+
+            for (const std::string& pol_name : policies) {
+                PolicyBundle pb = make_policy(pol_name);
+                SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
+                                     sp.cfg.bandwidth_bps, *pb.net, 1);
+                for (const auto& j : jobs) {
+                    eng.add_dag(j.dag, j.outcomes);
+                }
+
+                const auto t0 = std::chrono::steady_clock::now();
+                const SimulationResult res = eng.run();
+                const auto t1 = std::chrono::steady_clock::now();
+                const auto wall_us =
+                    std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+
+                if (!res.all_tasks_completed || !res.no_cpu_overlaps ||
+                    !res.no_network_overlaps) {
+                    std::cerr << "Invariant failure in sweep=" << sp.sweep_name
+                              << " seed=" << seed << " policy=" << pol_name << "\n";
+                    return 2;
+                }
+
+                long double lat_sum = 0.0L;
+                TimeUs max_lat = 0;
+                for (const auto& kv : res.job_records) {
+                    const TimeUs lat = kv.second.completion_time_us -
+                                       kv.second.release_time_us;
+                    lat_sum += static_cast<long double>(lat);
+                    max_lat = std::max(max_lat, lat);
+                }
+                const double mean_lat =
+                    res.metrics.completed_jobs > 0
+                        ? static_cast<double>(lat_sum /
+                                              static_cast<long double>(res.metrics.completed_jobs))
+                        : 0.0;
+                const double cpu_util = compute_cpu_utilization(res, sp.cfg.num_cores);
+
+                out << sp.sweep_name << ","
+                    << seed << ","
+                    << sp.cfg.num_cores << ","
+                    << sp.cfg.target_utilization << ","
+                    << sp.cfg.target_ccr << ","
+                    << sp.cfg.branch_asymmetry << ","
+                    << (sp.cfg.correlated_topology ? 1 : 0) << ","
+                    << pol_name << ","
+                    << res.metrics.total_jobs << ","
+                    << res.metrics.deadline_misses << ","
+                    << res.metrics.deadline_miss_ratio << ","
+                    << res.metrics.mean_tardiness_us << ","
+                    << res.metrics.max_observed_tardiness_us << ","
+                    << mean_lat << ","
+                    << max_lat << ","
+                    << res.makespan_us << ","
+                    << cpu_util << ","
+                    << res.network_metrics.network_utilization << ","
+                    << res.network_metrics.mean_queue_wait_us << ","
+                    << res.metrics.cpu_schedule_decisions << ","
+                    << res.metrics.net_schedule_decisions << ","
+                    << res.metrics.branch_recomputes << ","
+                    << wall_us << "\n";
+            }
+        }
+    }
+
+    write_gantt_trace(gantt_csv);
+    std::cout << "Done. Wrote " << out_csv << " and " << gantt_csv << "\n";
+    return 0;
+}

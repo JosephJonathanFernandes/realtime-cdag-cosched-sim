@@ -11,9 +11,12 @@ add_library(sim_core STATIC
     src/branch_manager.cpp
     src/cpu_manager.cpp
     src/network_manager.cpp
+    src/urgency.cpp
+    src/workload_generator.cpp
     src/fifo_scheduler.cpp
     src/fifo_network_scheduler.cpp
     src/edf_scheduler.cpp
+    src/co_schedulers.cpp
     src/simulation_engine.cpp
 )
 
@@ -113,3 +116,54 @@ else()
 endif()
 
 gtest_discover_tests(m4_tests)
+
+add_executable(m5_tests
+    tests/m5_tests.cpp
+)
+
+target_link_libraries(m5_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m5_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m5_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m5_tests)
+
+add_executable(exp_runner
+    src/experiment_runner.cpp
+)
+
+target_link_libraries(exp_runner
+    PRIVATE
+        sim_core
+)
+
+if(MSVC)
+    target_compile_options(exp_runner PRIVATE /W4 /WX)
+else()
+    target_compile_options(exp_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+add_executable(m6_tests
+    tests/m6_tests.cpp
+)
+
+target_link_libraries(m6_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m6_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m6_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m6_tests)
