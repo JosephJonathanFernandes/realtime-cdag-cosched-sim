@@ -43,7 +43,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/network_scheduler.hpp`, `src/fifo_network_scheduler.cpp` | `INetworkScheduler` interface & `FIFONetworkScheduler` |
 | `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | Baselines (EDF-Net, CPF, HLF, Static-CAE), `P1-Core`, and `P1-Backlog` |
 | `include/sim/simulation_engine.hpp`, `src/simulation_engine.cpp` | Two-Phase timestamp drain engine, job/message/network metrics |
-| `tests/m1_tests.cpp`..`m6_tests.cpp` | GoogleTest suites for M1–M6 |
+| `tests/m1_tests.cpp`..`m7_tests.cpp` | GoogleTest suites for M1–M7 (76 tests total) |
 | `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M3 |
 
 ## Non-Negotiable Invariants
@@ -54,7 +54,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 - **Two-Phase timestamp drain:** Drain all events at `now_us` in rank order (`JobRelease=1`, `TaskComplete=2`, `MsgChannelFree=3`, `MsgDelivered=4`), including newly emitted `now_us` events, before dispatching resources.
 - **Policy-agnostic engine:** Never embed scheduler-specific priority logic inside `SimulationEngine`; extend via `ICPUScheduler` or `INetworkScheduler`.
 - **Continue-on-miss:** Never abort jobs when `t > d_k`; `F_k <= d_k` is on-time, `F_k > d_k` is a miss.
-- **Milestone boundaries:** Keep core simulator invariants intact when extending sweeps or analysis scripts.
+- `ExecMode::Preemptive` is opt-in (default `NonPreemptive`); preempted `TaskComplete` events are lazily cancelled via `Event::generation`.
 - **Never claim unexecuted tests passed:** Report exact command output verbatim.
 
 ## Where Detailed Workflows Live

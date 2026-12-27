@@ -25,6 +25,8 @@ struct SweepPoint {
     std::string sweep_name;
     WorkloadConfig cfg;
     CommMode comm_mode = CommMode::AlwaysNetwork;
+    ExecMode exec_mode = ExecMode::NonPreemptive;
+    std::uint32_t num_channels = 1;
     bool apply_affinity = false;
 };
 
@@ -204,31 +206,31 @@ int main(int argc, char* argv[]) {
     for (double ccr : {0.1, 1.0, 3.0, 5.0}) {
         WorkloadConfig c = base_cfg();
         c.target_ccr = ccr;
-        points.push_back({"A_CCR", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"A_CCR", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep B: Utilization & Overload (0.40 .. 1.30)
     for (double u : {0.40, 0.70, 0.95, 1.15, 1.30}) {
         WorkloadConfig c = base_cfg();
         c.target_utilization = u;
-        points.push_back({"B_Utilization", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"B_Utilization", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep C: Branch Asymmetry Ratio (1:1, 3:1, 10:1)
     for (double rho : {1.0, 3.0, 10.0}) {
         WorkloadConfig c = base_cfg();
         c.branch_asymmetry = rho;
-        points.push_back({"C_Asymmetry", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"C_Asymmetry", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep D: CPU Core Scaling (2, 4, 8)
     for (std::uint32_t m : {2u, 4u, 8u}) {
         WorkloadConfig c = base_cfg();
         c.num_cores = m;
-        points.push_back({"D_Cores", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"D_Cores", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep E: Topology Ablation (simple if-else vs. correlated parallel branch)
     for (bool corr : {false, true}) {
         WorkloadConfig c = base_cfg();
         c.correlated_topology = corr;
-        points.push_back({"E_Topology", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"E_Topology", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep F: Moderate-Congestion Regime (unsaturated sweet spot, slack=1.6)
     for (double ccr : {0.25, 0.40, 0.55, 0.70}) {
@@ -236,12 +238,24 @@ int main(int argc, char* argv[]) {
         c.target_utilization = 0.80;
         c.target_ccr = ccr;
         c.deadline_slack_factor = 1.60;
-        points.push_back({"F_ModerateCCR", c, CommMode::AlwaysNetwork, false});
+        points.push_back({"F_ModerateCCR", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, 1, false});
     }
     // Sweep G: Always-Network vs. Locality-Aware (critical-chain core affinity)
     for (CommMode cm : {CommMode::AlwaysNetwork, CommMode::LocalityAware}) {
         WorkloadConfig c = base_cfg();
-        points.push_back({"G_Locality", c, cm, true});
+        points.push_back({"G_Locality", c, cm, ExecMode::NonPreemptive, 1, true});
+    }
+    // Sweep H: Multi-Channel Scaling (q = 1, 2, 4 shared channels)
+    for (std::uint32_t q : {1u, 2u, 4u}) {
+        WorkloadConfig c = base_cfg();
+        points.push_back({"H_Channels", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive, q, false});
+    }
+    // Sweep I: Non-Preemptive vs. Preemptive CPU Execution (CCR=0.40, slack=1.45)
+    for (ExecMode em : {ExecMode::NonPreemptive, ExecMode::Preemptive}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"I_Preemption", c, CommMode::AlwaysNetwork, em, 1, false});
     }
 
     std::ofstream out(out_csv);
@@ -249,10 +263,10 @@ int main(int argc, char* argv[]) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,policy,"
+    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
-           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,wall_time_us\n";
+           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,wall_time_us\n";
     out << std::fixed << std::setprecision(6);
 
     const std::size_t total_runs = points.size() * num_seeds * policies.size();
@@ -271,8 +285,9 @@ int main(int argc, char* argv[]) {
             for (const std::string& pol_name : policies) {
                 PolicyBundle pb = make_policy(pol_name);
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
-                                     sp.cfg.bandwidth_bps, *pb.net, 1);
+                                     sp.cfg.bandwidth_bps, *pb.net, sp.num_channels);
                 eng.set_comm_mode(sp.comm_mode);
+                eng.set_exec_mode(sp.exec_mode);
                 for (const auto& j : jobs) {
                     eng.add_dag(j.dag, j.outcomes);
                 }
@@ -308,11 +323,13 @@ int main(int argc, char* argv[]) {
                 out << sp.sweep_name << ","
                     << seed << ","
                     << sp.cfg.num_cores << ","
+                    << sp.num_channels << ","
                     << sp.cfg.target_utilization << ","
                     << sp.cfg.target_ccr << ","
                     << sp.cfg.branch_asymmetry << ","
                     << (sp.cfg.correlated_topology ? 1 : 0) << ","
                     << (sp.comm_mode == CommMode::LocalityAware ? "LocalityAware" : "AlwaysNetwork") << ","
+                    << (sp.exec_mode == ExecMode::Preemptive ? "Preemptive" : "NonPreemptive") << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","
@@ -328,6 +345,7 @@ int main(int argc, char* argv[]) {
                     << res.metrics.cpu_schedule_decisions << ","
                     << res.metrics.net_schedule_decisions << ","
                     << res.metrics.branch_recomputes << ","
+                    << res.metrics.cpu_preemptions << ","
                     << wall_us << "\n";
             }
         }

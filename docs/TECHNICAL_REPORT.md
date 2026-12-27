@@ -1,0 +1,115 @@
+# Technical Report: Real-Time Co-Scheduling of Tasks and Messages in Conditional DAGs
+
+> **Scope & Honesty Statement:** This is an independent undergraduate systems-research project inspired by the problem of co-scheduling computational tasks and communication messages in conditional Directed Acyclic Graphs (c-DAGs) under real-time constraints. All performance figures below are **empirical discrete-event simulation measurements** across synthetic paired-seed workloads — they do **not** constitute formal mathematical schedulability proofs, worst-case bounds, or claims of theoretical optimality or proven novelty.
+
+---
+
+## 1. Research Problem & Questions
+
+Real-time parallel applications modeled as conditional DAGs couple three constraints:
+1. **Compute–Communication Coupling:** Tasks exchange messages over shared, bandwidth-limited channels. A downstream task cannot start until all required incoming messages finish transmitting and propagating.
+2. **Conditional Execution (c-DAGs):** Runtime branch decisions select mutually exclusive paths and prune unselected subgraphs so they consume neither CPU nor network capacity.
+3. **Priority Staleness Under Branching:** Before a branch resolves, communication-aware effective deadlines must conservatively assume the worst-case branch. When a shorter/lighter branch executes at runtime, static priorities become stale.
+
+### Research Questions
+- **RQ1 (Comparative Interaction Study):** When multiple c-DAGs compete for `m` CPU cores and `q` shared pipelined communication channels, how do decoupled CPU and network policies interact across compute-bound vs. communication-bound (CCR) regimes, core counts, and channel counts?
+- **RQ2 (Branch-Adaptive Co-Scheduling Hypothesis):** Does dynamically recalculating communication-aware task and message urgencies upon runtime conditional branch resolution (`P1-Core`, `alpha = 0`) — and optionally adjusting for network backlog (`P1-Backlog`, `alpha > 0`) — measurably reduce Deadline Miss Ratio (DMR) and tardiness compared to static communication-aware co-scheduling (`B5`) and decoupled baselines (`B1`–`B4`), and in which regimes does it tie or regress?
+
+---
+
+## 2. Literature Grounding (Verified Bibliography)
+
+Twelve peer-reviewed/archival publications informed our model and novelty boundary (full discussion in project Phase 2 notes):
+
+- **Conditional DAG scheduling:** Melani et al. (ECRTS 2015, [10.1109/ECRTS.2015.26](https://doi.org/10.1109/ECRTS.2015.26)), Baruah et al. (ECRTS 2015, [10.1109/ECRTS.2015.27](https://doi.org/10.1109/ECRTS.2015.27)), Zahaf et al. (2019, [10.48550/arXiv.1901.02450](https://doi.org/10.48550/arXiv.1901.02450)), Baruah (RTNS 2021, [10.1145/3486166.3486184](https://doi.org/10.1145/3486166.3486184)), He et al. (IEEE TCAD 2023, [10.1109/TCAD.2023.3241221](https://doi.org/10.1109/TCAD.2023.3241221)).
+- **Multiprocessor DAG scheduling:** Saifullah et al. (RTSJ 2013, [10.1007/s11241-012-9166-9](https://doi.org/10.1007/s11241-012-9166-9)), Li et al. (ECRTS 2014, [10.1109/ECRTS.2014.23](https://doi.org/10.1109/ECRTS.2014.23)).
+- **Communication-aware scheduling:** Topcuoglu, Hariri, & Wu (IEEE TPDS 2002, [10.1109/71.993206](https://doi.org/10.1109/71.993206)).
+- **Task–message co-scheduling:** Craciunas et al. (RTSJ 2016, [10.1007/s11241-015-9244-x](https://doi.org/10.1007/s11241-015-9244-x)), Minaeva et al. (IEEE TC 2018, [10.1109/TC.2017.2722443](https://doi.org/10.1109/TC.2017.2722443)), **SAFLA** — Roy, Devaraj, & Sarkar (IEEE TC 2023, [10.1109/TC.2022.3191970](https://doi.org/10.1109/TC.2022.3191970)).
+- **Runtime resource reclamation:** He et al. (RTSJ 2024, [10.1007/s11241-024-09421-9](https://doi.org/10.1007/s11241-024-09421-9)).
+
+**Novelty Boundary:** Joint task–message scheduling under shared-bus contention (SAFLA, 2023), intra-task c-DAG priority assignment (He et al., 2023), and CPU-only runtime slack reclamation (He et al., 2024) are **already established** in the literature. Our working hypothesis focuses strictly on **branch-adaptive reprioritization of coupled CPU and network urgencies** after runtime conditional branch resolution.
+
+---
+
+## 3. System Model, Equations & Engine Guarantees
+
+- **Simulation clock:** Integer `TimeUs = std::int64_t` microseconds (zero floating point in timestamps or durations).
+- **Network model:** `q >= 1` shared channels, strictly positive bandwidth `B > 0` bps, message size `M_e >= 0` bits, propagation latency `L_e >= 0` µs. Serialization time uses portable overflow-safe binary long division:
+  $$T_{\text{ser}}(e) = \left\lceil \frac{M_e \times 10^6}{B} \right\rceil$$
+  Channels are occupied only during `[start, start + T_ser)`; propagation `[start + T_ser, start + T_ser + L_e)` does **not** block the next queued message.
+- **Zero-size & locality edges:**
+  - `M_e = 0, L_e = 0`: pure precedence edge delivering at `now_us` inside the same Phase 1 drain.
+  - `M_e = 0, L_e > 0`: zero-serialization delayed edge bypassing channel occupancy.
+  - `CommMode::LocalityAware`: same-core `pinned_core` edges bypass the channel (`t_tx = 0`).
+- **Two-Phase Timestamp Drain:** Every event at `now_us` is drained in strict total order `(timestamp, rank, job_id, task_id, dst_task_id, seq_id)` with ranks `JobRelease=1`, `TaskComplete=2`, `MsgChannelFree=3`, `MsgDelivered=4`, before Phase 2 dispatches ready tasks/messages.
+- **Continue-on-miss:** Jobs execute to completion even after missing `d_k = R_k + D_k`; `F_k <= d_k` is on-time (`tardiness = 0`), `F_k > d_k` is a miss (`tardiness = F_k - d_k`).
+- **Priority Estimates (Zero-Contention):** For active (unpruned) edges in reverse topological order:
+  - $W_{\text{rem}}(v) = C_v + W_{\text{after}}(v)$
+  - $LCT(v) = d_k - W_{\text{after}}(v)$, $\quad LST(v) = d_k - W_{\text{rem}}(v)$
+  - $LMD(u,v) = LST(v)$, $\quad LMS(u,v) = LMD(u,v) - T_{\text{tx}}(u,v)$
+  - `P1-Core` (`alpha = 0`): exact integer `LST^dyn(v)` and `LMS^dyn(e)`.
+  - `P1-Backlog` (`alpha > 0`): $\text{Key}_{\text{CPU}}(v, t) = LST^{\text{dyn}}(v) - \alpha \cdot \hat{Q}_{\text{net}}(t, v)$, with $\hat{Q}_{\text{net}} = 0$ for sinks.
+- **Preemption (Opt-in):** `ExecMode::Preemptive` allows strictly higher-priority ready tasks to preempt running tasks via lazy `generation` cancellation of stale `TaskComplete` events.
+
+---
+
+## 4. Verification Summary
+
+| Suite | Scope | Tests | Status |
+| :--- | :--- | :---: | :---: |
+| `m1_tests` | DAG validation, task-first `add_edge()`, Kahn acyclicity, CPU ownership/overlap, overflow, Two-Phase drain | 27 | **Passed** |
+| `m2_tests` | Relative/absolute deadlines, exact-boundary on-time, continue-on-miss, tardiness/DMR, Global EDF | 10 | **Passed** |
+| `m3_tests` | Overflow-safe `T_ser`, pipelined channel reuse, zero-size bypass, AND-join readiness, network metrics | 13 | **Passed** |
+| `m4_tests` | Conditional guards, causal/OR-group validation, nested & correlated branches, deferred edges, pruning | 9 | **Passed** |
+| `m5_tests` | Worked Examples 1 & 2, CPF/HLF/EDF-Net, `P1-Backlog` regression test, determinism across all policies | 5 | **Passed** |
+| `m6_tests` | Workload generator validation, determinism, zero-CCR, `LocalityAware` vs. `AlwaysNetwork` | 7 | **Passed** |
+| `m7_tests` | Preemptive execution, branch-adaptive preemption, multi-channel (`q = 2`) concurrent & queued transfers | 5 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **76** | **76/76 Passed** |
+
+---
+
+## 5. Experimental Evaluation (9 Sweeps, 28 Configs × 30 Paired Seeds × 8 Policies = 6,720 Runs)
+
+Full raw tables are in [summary_report.md](../results/summary_report.md) and [sweep_results.csv](../results/sweep_results.csv). All comparisons use identical pre-sampled workloads and branch outcomes per seed (`1000..1029`, `60` jobs/run).
+
+### Key Empirical Findings
+
+1. **Single-Channel Saturation Drives Deadline Misses (`A_CCR`, `B_Utilization`, `D_Cores`):**
+   - At `CCR = 0.1` (`Net Util = 0.253`), `B3`, `B5`, `P1-Core`, and `P1-Backlog` achieve `0.00%` DMR.
+   - Once `CCR >= 1.0` with `m = 4` cores and `q = 1` channel, network utilization saturates at `0.988–0.999`, driving DMR to `94–100%` even at `U_CPU = 0.40`.
+   - Figures: [fig1_dmr_vs_ccr.png](../results/fig1_dmr_vs_ccr.png), [fig2_dmr_vs_utilization.png](../results/fig2_dmr_vs_utilization.png), [fig4_core_scaling.png](../results/fig4_core_scaling.png).
+
+2. **Sharp Crossover Between Saturated and Unsaturated Networks (`F_ModerateCCR`, `H_Channels`):**
+   - **Saturated single channel (`CCR >= 0.55`, `q = 1`):** Job-level `B2 (G-EDF+EDFNet)` beats sub-deadline heuristics (`B5`, `P1-Core`) because strict job-deadline ordering avoids cross-job interleaving on a saturated bottleneck.
+   - **Unsaturated / multi-channel regime (`F_ModerateCCR` at `CCR = 0.40`; `H_Channels` at `q = 4`):** Sub-deadline and branch-adaptive policies **dramatically outperform** `B2` and `B1`:
+     - At `CCR = 0.40` (`slack = 1.60`): **`P1-Core` `9.17%`** vs. `B5` `9.94%`, `B2` `11.11%`, `B1` `28.06%`, `B3` `40.28%`.
+     - At `q = 4` (`CCR = 1.5, Net Util ≈ 0.89`): **`P1-Backlog (a=0.5)` `4.28%`**, **`P1-Core` `4.33%`** (`3.4 us` mean tardiness), `B5` `5.11%`, vs. `B2` **`12.06%`**, `B1` **`21.61%`**, `B3` **`28.72%`**!
+   - Figures: [fig7_moderate_congestion.png](../results/fig7_moderate_congestion.png), [fig9_multi_channel.png](../results/fig9_multi_channel.png).
+
+3. **When Branch-Adaptive Reprioritization (`P1-Core`) Helps, Ties, or Adds Overhead (`C_Asymmetry`, `E_Topology`):**
+   - **Symmetric branches (`rho = 1.0`):** Exact tie vs. `B5_StaticCAE` (`+0.00 pp`, `30/30` ties) with extra overhead (`7,851` vs. `6,005 us`).
+   - **Simple if-else (`correlated = 0`):** Exact tie vs. `B5_StaticCAE` (`+0.00 pp`, `30/30` ties) — no upstream parallel task remains queued with stale priorities after resolution.
+   - **Asymmetric correlated c-DAGs:** Consistent gains over `B5_StaticCAE`, peaking at `CCR = 0.70` (`-1.22 pp ± 0.56 pp`, `15W/15T/0L`), `q = 2` (`-0.89 pp ± 0.46 pp`, `12W/18T/0L`), and `I_Preemption` (`-1.61 pp ± 0.88 pp`, `17W/11T/2L`).
+   - Figures: [fig3_dmr_vs_asymmetry.png](../results/fig3_dmr_vs_asymmetry.png), [fig5_gantt_comparison.png](../results/fig5_gantt_comparison.png), [fig6_cdag_topology.png](../results/fig6_cdag_topology.png).
+
+4. **Impact of Locality-Aware Affinity (`G_Locality`):**
+   - Pinning the critical chain (`A -> X -> H/L -> J`) to a single core under `LocalityAware` dropped DMR from `~97.6–100%` to `~66.7–69.2%` and reduced mean tardiness **~22×** (e.g., `P1-Core`: `7,651.5 us` → `339.4 us`).
+   - Under `LocalityAware`, `P1-Backlog (alpha = 1.0)` **regressed** slightly vs. `P1-Core` (`69.61%` vs. `69.17%`), confirming the predicted producer-boosting hazard.
+   - Figure: [fig8_locality_comparison.png](../results/fig8_locality_comparison.png).
+
+5. **Preemption Amplifies Branch Adaptation (`I_Preemption`):**
+   - Enabling `ExecMode::Preemptive` lowered `P1-Core` DMR from `42.17%` to `41.56%` and widened its paired advantage over `B5_StaticCAE` from `-1.22 pp` (`15W/10T/5L`) to **`-1.61 pp` (`17W/11T/2L`)**, because newly resolved priority changes can immediately displace stale running work.
+   - Figure: [fig10_preemption_comparison.png](../results/fig10_preemption_comparison.png).
+
+6. **Overhead Trade-off:**
+   - `P1-Core` incurs roughly `1.3–1.4×` the wall-clock runtime of `B5_StaticCAE` and `2.5–3.0×` that of `B1/B2`, largely from reverse-topological recomputation and `O(N)` ready-queue scans.
+
+---
+
+## 6. Limitations & Threats to Validity
+
+1. **Empirical ≠ Formal Guarantee:** Even `0.00%` DMR across 30 synthetic seeds does not prove hard real-time schedulability.
+2. **Synthetic Topologies:** Fixed 4-node and 7-node templates capture correlated branching and hybrid AND+OR joins cleanly, but do not cover arbitrary industrial DAG sizes or heterogeneous CPU cores.
+3. **Zero Context-Switch & Migration Cost:** `ExecMode::Preemptive` charges zero overhead for preemption and cross-core migration; real RTOS overheads would narrow preemption gains.
+4. **Literature Adaptations:** `B1`–`B5` are non-preemptive (or preemptive in Sweep I) shared-channel adaptations, not exact reproductions of original preemptive/offline SMT papers.
+5. **Unverified Exhaustive Novelty:** The 12-paper literature survey supports our research hypothesis, but does not exhaustively prove that no prior work studied a similar online heuristic.

@@ -179,6 +179,8 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "E_Topology": "correlated",
         "F_ModerateCCR": "target_ccr",
         "G_Locality": "comm_mode",
+        "H_Channels": "num_channels",
+        "I_Preemption": "exec_mode",
     }
 
     for sweep, x_col in sweep_x.items():
@@ -249,6 +251,36 @@ def plot_locality(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_grouped_bar(df: pd.DataFrame, sweep: str, group_col: str, groups,
+                     ylabel: str, title: str, out_path: Path) -> None:
+    sub = df[df["sweep"] == sweep]
+    if sub.empty:
+        return
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0"]
+    x = np.arange(len(pols))
+    width = 0.36
+    palette = ["#1f77b4", "#2ca02c", "#ff7f0e"]
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    for i, grp in enumerate(groups):
+        means, errs = [], []
+        for pol in pols:
+            s = sub[(sub[group_col] == grp) & (sub["policy"] == pol)]["dmr"]
+            means.append(s.mean() * 100.0)
+            errs.append(ci95(s) * 100.0)
+        offset = -width / 2.0 if i == 0 else width / 2.0
+        ax.bar(x + offset, means, width, yerr=errs, capsize=3,
+               label=str(grp), color=palette[i % len(palette)], alpha=0.88)
+    ax.set_xticks(x)
+    ax.set_xticklabels([POLICY_LABELS[p] for p in pols], fontsize=8)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.grid(True, axis="y", alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -274,8 +306,15 @@ def main() -> None:
                "DMR vs. Moderate CCR (U=0.80, slack=1.60, m=4)",
                res_dir / "fig7_moderate_congestion.png")
     plot_locality(df, res_dir / "fig8_locality_comparison.png")
+    plot_sweep(df, "H_Channels", "num_channels", "Shared Network Channel Count (q)",
+               "DMR vs. Multi-Channel Scaling (U=0.85, CCR=1.5, m=4)",
+               res_dir / "fig9_multi_channel.png")
+    plot_grouped_bar(df, "I_Preemption", "exec_mode", ["NonPreemptive", "Preemptive"],
+                     "Deadline Miss Ratio (%)",
+                     "Non-Preemptive vs. Preemptive CPU Execution (CCR=0.40, slack=1.45)",
+                     res_dir / "fig10_preemption_comparison.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 8 figures and results/summary_report.md.")
+    print("Generated 10 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

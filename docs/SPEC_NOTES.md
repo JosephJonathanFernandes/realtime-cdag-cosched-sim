@@ -97,3 +97,9 @@ Explicitly deferred to later milestones:
 - **`CommMode::AlwaysNetwork` (default):** Every edge with `M > 0` traverses the shared network channel regardless of task core placement.
 - **`CommMode::LocalityAware`:** If both endpoints `src` and `dst` have `pinned_core` set to the exact same `CoreId`, the edge bypasses the network channel (`local_transfer = true`, `t_tx = 0` in `compute_dag_urgency()`, delivered at `now_us` in Phase 1). Cross-core and unpinned edges still traverse the shared channel normally.
 - **Pinned Dispatch:** Ready tasks whose `pinned_core` is currently busy are deferred in Phase 2 and re-enqueued into the scheduler without altering their `enqueue_seq`.
+
+## 8. Preemptive CPU Execution & Multi-Channel Extensions (`ExecMode::Preemptive`, `q > 1`)
+
+- **`ExecMode::NonPreemptive` (default):** Tasks run to completion without interruption.
+- **`ExecMode::Preemptive` (opt-in):** After Phase 2 fills all idle cores, ready tasks may preempt a strictly lower-priority running task (according to `ICPUScheduler::is_higher_priority()`). Preemption uses zero context-switch overhead, truncates the active `ExecutionInterval` in `CPUResourceManager::history()`, deducts elapsed execution from `remaining_exec_us`, and lazily cancels the victim's old `TaskComplete` event via `task_generation`.
+- **Multi-Channel Network (`num_channels = q >= 1`):** `NetworkResourceManager` already supports `q` identical shared channels; Sweep H evaluates `q in {1, 2, 4}` alongside unit tests in `tests/m7_tests.cpp`.
