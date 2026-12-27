@@ -23,7 +23,7 @@ Follow these steps from the repository root (`cdag-cosched-sim/`).
    ```
 3. Run the standalone strict syntax check across all implementation files in `src/`:
    ```powershell
-   g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/cpu_manager.cpp src/network_manager.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/simulation_engine.cpp
+   g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/simulation_engine.cpp
    ```
    (Update the file list when new `src/*.cpp` files are added.)
 4. Build all CMake targets (fails on any compiler warning because `-Werror` / `/WX` is enabled):

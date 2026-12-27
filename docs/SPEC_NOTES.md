@@ -61,3 +61,20 @@ Explicitly deferred to later milestones:
   `1. JobRelease`, `2. TaskComplete`, `3. MsgChannelFree`, `4. MsgDelivered`. Ties break deterministically by ascending `(job_id, task_id, dst_task_id, seq_id)`.
 - **Network Utilization Definition:**
   `network_utilization = network_busy_time_us / (num_channels * makespan_us)` (when `makespan_us > 0`), counting only serialization occupancy (`T_ser`), not propagation time.
+
+## 5. Milestone 4 Design Decisions (Conditional DAGs, Guards, AND/OR Joins & Pruning)
+
+- **Guard Predicates & Branch Variables:**
+  Each branch task `c` (`num_branches >= 2`) defines a discrete runtime variable `X_c in {0, ..., num_branches - 1}`. Tasks and edges carry conjunctive `GuardPredicate` objects (empty predicate = unconditional `TRUE`). At runtime, `ConditionalBranchManager::evaluate_guard()` returns `False` if any literal contradicts a resolved branch, `True` if all literals match resolved branches, or `Unknown` otherwise.
+- **Static Validation Rules (`DAG::validate()`):**
+  - Branch nodes must have `num_branches >= 2`; non-branch nodes must have `num_branches == 0`.
+  - Guard literals must reference existing branch nodes with valid outcomes and no duplicate/contradictory literals on the same branch variable.
+  - Causal validity: no task guard may reference itself or any descendant; no edge guard may reference its destination or any descendant.
+  - Endpoint consistency: every edge guard must imply both its source and destination task guards.
+  - OR-group validity: edges sharing `(dst, or_group_branch_id)` must carry mutually exclusive, exhaustive literals covering `{0, ..., num_branches - 1}`.
+- **Deferred Correlated Edges:**
+  When a non-branch task `u` completes while an outgoing edge `e = (u, v)` has guard evaluating to `Unknown` (because a parallel branch node `c` has not yet finished), `e` is held in `deferred_edges[job_id]`. When `c` resolves, `e` is either pruned (zero CPU/network usage) or immediately emitted if its guard evaluates to `True`.
+- **AND/OR Readiness & Single-Execution Invariant:**
+  A `Pending` task `v` transitions to `Ready` at most once when its guard is `True`, all non-pruned mandatory AND-edges (`or_group_branch_id == nullopt`) are delivered, and for each bound OR-group `(v, c)`, `c` is resolved and the single edge matching `(c, X_c)` is delivered.
+- **Pre-Sampled Paired-Seed Outcomes:**
+  `sample_branch_outcomes(dag, seed)` pre-samples branch outcomes sorted by ascending `TaskId` via `std::mt19937_64(seed)` so every scheduler sees identical runtime branch realizations for fair comparisons.
