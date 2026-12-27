@@ -37,7 +37,8 @@ private:
 class CriticalPathCPUScheduler : public ICPUScheduler {
 public:
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_task_ready(const ReadyTaskRef& task) override;
     bool has_ready_tasks() const override;
     std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) override;
@@ -51,7 +52,8 @@ private:
 class CriticalPathNetworkScheduler : public INetworkScheduler {
 public:
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_message_ready(const ReadyMessageRef& msg) override;
     bool has_ready_messages() const override;
     std::optional<ReadyMessageRef> select_next_message(TimeUs now_us) override;
@@ -66,7 +68,8 @@ private:
 class HighestLevelCPUScheduler : public ICPUScheduler {
 public:
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_task_ready(const ReadyTaskRef& task) override;
     bool has_ready_tasks() const override;
     std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) override;
@@ -80,7 +83,8 @@ private:
 class StaticCAECPUScheduler : public ICPUScheduler {
 public:
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_task_ready(const ReadyTaskRef& task) override;
     bool has_ready_tasks() const override;
     std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) override;
@@ -94,7 +98,8 @@ private:
 class StaticCAENetworkScheduler : public INetworkScheduler {
 public:
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_message_ready(const ReadyMessageRef& msg) override;
     bool has_ready_messages() const override;
     std::optional<ReadyMessageRef> select_next_message(TimeUs now_us) override;
@@ -119,10 +124,12 @@ private:
 class BranchAdaptiveSharedState {
 public:
     void reset();
-    void register_job(const DAG& dag, BitsPerSec bandwidth_bps);
+    void register_job(const DAG& dag, BitsPerSec bandwidth_bps,
+                      CommMode comm_mode = CommMode::AlwaysNetwork);
     void update_on_branch(JobId job_id, const DAG& dag, BitsPerSec bandwidth_bps,
                           const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-                          const std::set<TaskId>& pruned_tasks);
+                          const std::set<TaskId>& pruned_tasks,
+                          CommMode comm_mode = CommMode::AlwaysNetwork);
     const DAGUrgencyTable& table(JobId job_id) const;
 
 private:
@@ -140,13 +147,15 @@ public:
     double dispatch_key(const ReadyTaskRef& ref) const;
 
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_branch_resolved(
         JobId job_id,
         const DAG& dag,
         BitsPerSec bandwidth_bps,
         const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-        const std::set<TaskId>& pruned_tasks) override;
+        const std::set<TaskId>& pruned_tasks,
+        CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_network_state_update(const NetworkBacklogView& view) override;
     void on_task_ready(const ReadyTaskRef& task) override;
     bool has_ready_tasks() const override;
@@ -167,13 +176,15 @@ public:
     explicit BranchAdaptiveNetworkScheduler(BranchAdaptiveSharedState* shared = nullptr);
 
     void reset() override;
-    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps) override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_branch_resolved(
         JobId job_id,
         const DAG& dag,
         BitsPerSec bandwidth_bps,
         const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-        const std::set<TaskId>& pruned_tasks) override;
+        const std::set<TaskId>& pruned_tasks,
+        CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_message_ready(const ReadyMessageRef& msg) override;
     bool has_ready_messages() const override;
     std::optional<ReadyMessageRef> select_next_message(TimeUs now_us) override;

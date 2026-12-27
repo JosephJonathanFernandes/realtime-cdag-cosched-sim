@@ -127,7 +127,7 @@ void DAG::add_task(TaskId id, TimeUs exec_time_us, GuardPredicate guard) {
         return;
     }
     const std::size_t idx = tasks_.size();
-    tasks_.push_back(Task{id, exec_time_us, false, 0, std::move(guard)});
+    tasks_.push_back(Task{id, exec_time_us, false, 0, std::move(guard), std::nullopt});
     task_index_[id] = idx;
     adj_[id] = {};
     out_edges_[id] = {};
@@ -142,7 +142,7 @@ void DAG::add_branch_task(TaskId id, TimeUs exec_time_us, std::uint32_t num_bran
         return;
     }
     const std::size_t idx = tasks_.size();
-    tasks_.push_back(Task{id, exec_time_us, true, num_branches, std::move(guard)});
+    tasks_.push_back(Task{id, exec_time_us, true, num_branches, std::move(guard), std::nullopt});
     task_index_[id] = idx;
     adj_[id] = {};
     out_edges_[id] = {};
@@ -464,6 +464,14 @@ const Task& DAG::task(TaskId id) const {
         throw std::out_of_range("Unknown task ID: " + std::to_string(id));
     }
     return tasks_[it->second];
+}
+
+void DAG::set_task_core(TaskId id, CoreId core_id) {
+    const auto it = task_index_.find(id);
+    if (it == task_index_.end()) {
+        throw std::out_of_range("Unknown task ID: " + std::to_string(id));
+    }
+    tasks_[it->second].pinned_core = core_id;
 }
 
 }  // namespace sim

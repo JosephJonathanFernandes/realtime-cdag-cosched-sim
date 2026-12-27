@@ -83,8 +83,9 @@ void CriticalPathCPUScheduler::reset() {
     ready_.clear();
 }
 
-void CriticalPathCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void CriticalPathCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                 CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void CriticalPathCPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
@@ -106,8 +107,9 @@ void CriticalPathNetworkScheduler::reset() {
     ready_.clear();
 }
 
-void CriticalPathNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void CriticalPathNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                     CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void CriticalPathNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
@@ -143,8 +145,9 @@ void HighestLevelCPUScheduler::reset() {
     ready_.clear();
 }
 
-void HighestLevelCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void HighestLevelCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                 CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void HighestLevelCPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
@@ -170,8 +173,9 @@ void StaticCAECPUScheduler::reset() {
     ready_.clear();
 }
 
-void StaticCAECPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void StaticCAECPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                              CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void StaticCAECPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
@@ -193,8 +197,9 @@ void StaticCAENetworkScheduler::reset() {
     ready_.clear();
 }
 
-void StaticCAENetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void StaticCAENetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                  CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void StaticCAENetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
@@ -226,15 +231,17 @@ void BranchAdaptiveSharedState::reset() {
     tables_.clear();
 }
 
-void BranchAdaptiveSharedState::register_job(const DAG& dag, BitsPerSec bw) {
-    tables_[dag.job_id()] = compute_dag_urgency(dag, bw);
+void BranchAdaptiveSharedState::register_job(const DAG& dag, BitsPerSec bw,
+                                             CommMode cm) {
+    tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
 void BranchAdaptiveSharedState::update_on_branch(
     JobId job_id, const DAG& dag, BitsPerSec bw,
     const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-    const std::set<TaskId>& pruned_tasks) {
-    tables_[job_id] = compute_dag_urgency(dag, bw, pruned_edges, pruned_tasks);
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    tables_[job_id] = compute_dag_urgency(dag, bw, pruned_edges, pruned_tasks, cm);
 }
 
 const DAGUrgencyTable& BranchAdaptiveSharedState::table(JobId job_id) const {
@@ -260,15 +267,17 @@ void BranchAdaptiveCPUScheduler::reset() {
     ready_.clear();
 }
 
-void BranchAdaptiveCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    state_->register_job(dag, bw);
+void BranchAdaptiveCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                   CommMode cm) {
+    state_->register_job(dag, bw, cm);
 }
 
 void BranchAdaptiveCPUScheduler::on_branch_resolved(
     JobId job_id, const DAG& dag, BitsPerSec bw,
     const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-    const std::set<TaskId>& pruned_tasks) {
-    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks);
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
 }
 
 void BranchAdaptiveCPUScheduler::on_network_state_update(const NetworkBacklogView& view) {
@@ -348,15 +357,17 @@ void BranchAdaptiveNetworkScheduler::reset() {
     ready_.clear();
 }
 
-void BranchAdaptiveNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw) {
-    state_->register_job(dag, bw);
+void BranchAdaptiveNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                       CommMode cm) {
+    state_->register_job(dag, bw, cm);
 }
 
 void BranchAdaptiveNetworkScheduler::on_branch_resolved(
     JobId job_id, const DAG& dag, BitsPerSec bw,
     const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-    const std::set<TaskId>& pruned_tasks) {
-    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks);
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
 }
 
 const DAGUrgencyTable& BranchAdaptiveNetworkScheduler::table_for(JobId job_id) const {

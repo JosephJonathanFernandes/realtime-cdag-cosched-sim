@@ -78,6 +78,15 @@ void SimulationEngine::add_dag(const DAG& dag) {
     if (dags_.find(dag.job_id()) != dags_.end()) {
         throw std::invalid_argument("Duplicate job_id: " + std::to_string(dag.job_id()));
     }
+    for (const Task& t : dag.tasks()) {
+        if (t.pinned_core.has_value() && *t.pinned_core >= num_cores_) {
+            throw std::invalid_argument(
+                "Task " + std::to_string(t.id) + " in job " +
+                std::to_string(dag.job_id()) + " pinned to invalid core " +
+                std::to_string(*t.pinned_core) + " (num_cores=" +
+                std::to_string(num_cores_) + ").");
+        }
+    }
     if (!network_enabled_) {
         for (const Edge& e : dag.edges()) {
             if (e.message_size_bits > 0 || e.prop_latency_us > 0) {
@@ -99,6 +108,15 @@ void SimulationEngine::add_dag(const DAG& dag, const BranchOutcomeMap& branch_ou
     }
     if (dags_.find(dag.job_id()) != dags_.end()) {
         throw std::invalid_argument("Duplicate job_id: " + std::to_string(dag.job_id()));
+    }
+    for (const Task& t : dag.tasks()) {
+        if (t.pinned_core.has_value() && *t.pinned_core >= num_cores_) {
+            throw std::invalid_argument(
+                "Task " + std::to_string(t.id) + " in job " +
+                std::to_string(dag.job_id()) + " pinned to invalid core " +
+                std::to_string(*t.pinned_core) + " (num_cores=" +
+                std::to_string(num_cores_) + ").");
+        }
     }
     if (!network_enabled_) {
         for (const Edge& e : dag.edges()) {
@@ -145,9 +163,9 @@ SimulationResult SimulationEngine::run() {
         const JobId job_id = kv.first;
         const DAG& dag = kv.second;
         const BitsPerSec bw = network_enabled_ ? network_bandwidth_bps_ : 0;
-        scheduler_.on_job_registered(dag, bw);
+        scheduler_.on_job_registered(dag, bw, comm_mode_);
         if (network_enabled_) {
-            net_scheduler_->on_job_registered(dag, bw);
+            net_scheduler_->on_job_registered(dag, bw, comm_mode_);
         }
         result.job_records[job_id] = JobRecord{
             job_id,
@@ -176,7 +194,7 @@ SimulationResult SimulationEngine::run() {
             if (network_enabled_) {
                 result.message_records[mkey] = MessageRecord{
                     job_id, e.src, e.dst, e.message_size_bits, e.prop_latency_us,
-                    0, 0, 0, 0, 0, 0, 0, false, false, false
+                    0, 0, 0, 0, 0, 0, 0, false, false, false, false
                 };
             }
         }
@@ -290,7 +308,23 @@ SimulationResult SimulationEngine::run() {
             MessageRecord& mrec = result.message_records.at(mkey);
             mrec.ready_time_us = now_us;
             st = EdgeStatus::Emitted;
-            if (e.message_size_bits == 0) {
+            const Task& src_t = dag.task(e.src);
+            const Task& dst_t = dag.task(e.dst);
+            const bool is_local_transfer =
+                (comm_mode_ == CommMode::LocalityAware &&
+                 src_t.pinned_core.has_value() &&
+                 dst_t.pinned_core.has_value() &&
+                 *src_t.pinned_core == *dst_t.pinned_core);
+            if (is_local_transfer) {
+                mrec.bypassed_channel = true;
+                mrec.local_transfer = true;
+                mrec.serialization_time_us = 0;
+                mrec.tx_start_us = now_us;
+                mrec.ser_end_us = now_us;
+                mrec.queue_wait_us = 0;
+                eq.push(Event{now_us, EventType::MsgDelivered, job_id,
+                              e.src, e.dst, 0, 0, 0});
+            } else if (e.message_size_bits == 0) {
                 // Zero-size message: zero serialization occupancy, bypasses channel.
                 // If L == 0, delivered at now_us and drained in the same Phase 1 loop.
                 mrec.bypassed_channel = true;
@@ -434,11 +468,13 @@ SimulationResult SimulationEngine::run() {
                     const BitsPerSec bw = network_enabled_ ? network_bandwidth_bps_ : 0;
                     scheduler_.on_branch_resolved(
                         ev.job_id, dag, bw,
-                        job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id]);
+                        job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id],
+                        comm_mode_);
                     if (network_enabled_) {
                         net_scheduler_->on_branch_resolved(
                             ev.job_id, dag, bw,
-                            job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id]);
+                            job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id],
+                            comm_mode_);
                     }
                     ++branch_recomputes;
 
@@ -566,17 +602,33 @@ SimulationResult SimulationEngine::run() {
         snapshot.timestamp_us = now_us;
         snapshot.drained_event_count = drained;
 
+        std::vector<ReadyTaskRef> deferred_pinned;
         while (cpu.has_idle_core() && scheduler_.has_ready_tasks()) {
-            const auto maybe_core = cpu.find_idle_core();
             const auto maybe_task = scheduler_.select_next_task(now_us);
-            if (!maybe_core.has_value() || !maybe_task.has_value()) {
+            if (!maybe_task.has_value()) {
                 break;
             }
-            ++cpu_decisions;
-            const CoreId core_id = *maybe_core;
             const ReadyTaskRef ref = *maybe_task;
             const DAG& dag = dags_.at(ref.job_id);
-            const TimeUs exec_time = dag.task(ref.task_id).exec_time_us;
+            const Task& task = dag.task(ref.task_id);
+
+            CoreId core_id = 0;
+            if (task.pinned_core.has_value()) {
+                if (!cpu.is_core_idle(*task.pinned_core)) {
+                    deferred_pinned.push_back(ref);
+                    continue;
+                }
+                core_id = *task.pinned_core;
+            } else {
+                const auto maybe_core = cpu.find_idle_core();
+                if (!maybe_core.has_value()) {
+                    deferred_pinned.push_back(ref);
+                    break;
+                }
+                core_id = *maybe_core;
+            }
+            ++cpu_decisions;
+            const TimeUs exec_time = task.exec_time_us;
             const TimeUs finish_us = checked_add_time(
                 now_us, exec_time,
                 "finish time for job " + std::to_string(ref.job_id) + ", task " +
@@ -596,6 +648,9 @@ SimulationResult SimulationEngine::run() {
             eq.push(Event{finish_us, EventType::TaskComplete, ref.job_id, ref.task_id,
                           0, core_id, 0, 0});
             snapshot.dispatched_tasks.emplace_back(ref.job_id, ref.task_id);
+        }
+        for (const ReadyTaskRef& def : deferred_pinned) {
+            scheduler_.on_task_ready(def);
         }
 
         if (network_enabled_) {
@@ -673,6 +728,8 @@ SimulationResult SimulationEngine::run() {
             const MessageRecord& mrec = kv.second;
             if (mrec.pruned) {
                 ++nm.pruned_messages;
+            } else if (mrec.local_transfer && mrec.delivered) {
+                ++nm.local_transfers;
             } else if (!mrec.bypassed_channel && mrec.delivered) {
                 ++nm.channel_transmitted_messages;
                 if (mrec.size_bits >

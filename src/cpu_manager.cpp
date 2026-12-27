@@ -19,6 +19,13 @@ bool CPUResourceManager::has_idle_core() const {
     return find_idle_core().has_value();
 }
 
+bool CPUResourceManager::is_core_idle(CoreId core_id) const {
+    if (core_id >= core_busy_.size()) {
+        throw std::invalid_argument("Invalid core_id: " + std::to_string(core_id));
+    }
+    return !core_busy_[core_id].busy;
+}
+
 std::optional<CoreId> CPUResourceManager::find_idle_core() const {
     for (CoreId i = 0; i < core_busy_.size(); ++i) {
         if (!core_busy_[i].busy) {

@@ -56,6 +56,7 @@ struct MessageRecord {
     TimeUs queue_wait_us = 0;
     ChannelId channel_id = 0;
     bool bypassed_channel = false;
+    bool local_transfer = false;
     bool delivered = false;
     bool pruned = false;
 };
@@ -63,6 +64,7 @@ struct MessageRecord {
 struct NetworkMetrics {
     std::size_t total_messages = 0;
     std::size_t channel_transmitted_messages = 0;
+    std::size_t local_transfers = 0;
     std::size_t pruned_messages = 0;
     Bits total_transmitted_bits = 0;
     TimeUs network_busy_time_us = 0;
@@ -144,6 +146,10 @@ public:
                      INetworkScheduler& net_scheduler,
                      std::uint32_t num_channels = 1);
 
+    // Selects AlwaysNetwork (default) or LocalityAware (zero-cost same-core pinned edges).
+    void set_comm_mode(CommMode mode) { comm_mode_ = mode; }
+    CommMode comm_mode() const { return comm_mode_; }
+
     // Validates and registers an unconditional DAG job. Throws std::invalid_argument
     // if DAG is invalid, contains branch nodes (use the 2-arg overload), job_id is
     // already registered, or CPU-only mode receives a DAG with network cost.
@@ -162,6 +168,7 @@ private:
     BitsPerSec network_bandwidth_bps_ = 0;
     std::uint32_t num_channels_ = 0;
     INetworkScheduler* net_scheduler_ = nullptr;
+    CommMode comm_mode_ = CommMode::AlwaysNetwork;
     ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
 };

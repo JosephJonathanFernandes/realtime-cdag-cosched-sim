@@ -66,12 +66,18 @@ struct GuardPredicate {
     }
 };
 
+enum class CommMode : std::uint8_t {
+    AlwaysNetwork = 0,
+    LocalityAware = 1
+};
+
 struct Task {
     TaskId id = 0;
     TimeUs exec_time_us = 0;
     bool is_branch_node = false;
     std::uint32_t num_branches = 0;
     GuardPredicate guard;
+    std::optional<CoreId> pinned_core;
 };
 
 struct Edge {

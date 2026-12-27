@@ -47,6 +47,7 @@ DAGUrgencyTable compute_dag_urgency(
     const DAG& dag,
     BitsPerSec bandwidth_bps,
     const std::set<std::pair<TaskId, TaskId>>& pruned_edges = {},
-    const std::set<TaskId>& pruned_tasks = {});
+    const std::set<TaskId>& pruned_tasks = {},
+    CommMode comm_mode = CommMode::AlwaysNetwork);
 
 }  // namespace sim

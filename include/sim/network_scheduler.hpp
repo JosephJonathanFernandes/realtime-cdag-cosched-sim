@@ -29,13 +29,15 @@ public:
     virtual ~INetworkScheduler() = default;
 
     virtual void reset() = 0;
-    virtual void on_job_registered(const DAG& /*dag*/, BitsPerSec /*bandwidth_bps*/) {}
+    virtual void on_job_registered(const DAG& /*dag*/, BitsPerSec /*bandwidth_bps*/,
+                                   CommMode /*comm_mode*/ = CommMode::AlwaysNetwork) {}
     virtual void on_branch_resolved(
         JobId /*job_id*/,
         const DAG& /*dag*/,
         BitsPerSec /*bandwidth_bps*/,
         const std::set<std::pair<TaskId, TaskId>>& /*pruned_edges*/,
-        const std::set<TaskId>& /*pruned_tasks*/) {}
+        const std::set<TaskId>& /*pruned_tasks*/,
+        CommMode /*comm_mode*/ = CommMode::AlwaysNetwork) {}
     virtual void on_message_ready(const ReadyMessageRef& msg) = 0;
     virtual bool has_ready_messages() const = 0;
     virtual std::optional<ReadyMessageRef> select_next_message(TimeUs now_us) = 0;

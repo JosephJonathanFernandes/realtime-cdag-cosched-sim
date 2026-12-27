@@ -22,6 +22,7 @@ public:
 
     std::uint32_t num_cores() const { return static_cast<std::uint32_t>(core_busy_.size()); }
     bool has_idle_core() const;
+    bool is_core_idle(CoreId core_id) const;
 
     // Returns the lowest idle CoreId, or std::nullopt if all cores are busy.
     std::optional<CoreId> find_idle_core() const;

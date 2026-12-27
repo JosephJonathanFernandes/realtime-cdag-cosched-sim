@@ -38,7 +38,8 @@ DAGUrgencyTable compute_dag_urgency(
     const DAG& dag,
     BitsPerSec bandwidth_bps,
     const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
-    const std::set<TaskId>& pruned_tasks) {
+    const std::set<TaskId>& pruned_tasks,
+    CommMode comm_mode) {
     const ValidationResult vr = dag.validate();
     if (!vr.ok) {
         throw std::invalid_argument(
@@ -76,15 +77,25 @@ DAGUrgencyTable compute_dag_urgency(
                 pruned_tasks.find(e.dst) != pruned_tasks.end()) {
                 continue;
             }
+            const Task& dst_task = dag.task(e.dst);
+            const bool is_local =
+                (comm_mode == CommMode::LocalityAware &&
+                 task.pinned_core.has_value() &&
+                 dst_task.pinned_core.has_value() &&
+                 *task.pinned_core == *dst_task.pinned_core);
             TimeUs t_ser = 0;
-            if (e.message_size_bits > 0) {
-                if (bandwidth_bps <= 0) {
-                    throw std::invalid_argument(
-                        "Positive bandwidth required to compute urgency for non-zero message.");
+            TimeUs prop_lat = 0;
+            if (!is_local) {
+                prop_lat = e.prop_latency_us;
+                if (e.message_size_bits > 0) {
+                    if (bandwidth_bps <= 0) {
+                        throw std::invalid_argument(
+                            "Positive bandwidth required to compute urgency for non-zero message.");
+                    }
+                    t_ser = compute_serialization_time_us(e.message_size_bits, bandwidth_bps);
                 }
-                t_ser = compute_serialization_time_us(e.message_size_bits, bandwidth_bps);
             }
-            const TimeUs t_tx = checked_add(t_ser, e.prop_latency_us, "t_tx");
+            const TimeUs t_tx = checked_add(t_ser, prop_lat, "t_tx");
             const TaskUrgency& dst_u = table.tasks.at(e.dst);
 
             const TimeUs edge_w_rem = checked_add(t_tx, dst_u.w_rem_us, "edge w_rem");
