@@ -91,3 +91,9 @@ Explicitly deferred to later milestones:
   - `P1-Backlog` (`alpha > 0.0`): experimental extension ranking ready CPU tasks by `LST^dyn(v) - alpha * Q_net(t, v)`, where `Q_net(t, v) = 0` for sinks and otherwise `min_channel_residual_us(now) + sum(T_ser(e'))` over queued messages with `LMS^dyn(e') <= LMS^dyn(e*(v))`.
 - **Policy-Agnostic Engine Hooks:**
   `SimulationEngine` passes neutral notifications (`on_job_registered`, `on_branch_resolved`, `on_network_state_update`) and queries `pending_messages()` without embedding any policy-specific branching.
+
+## 7. Locality-Aware Communication Extension (`CommMode::LocalityAware`)
+
+- **`CommMode::AlwaysNetwork` (default):** Every edge with `M > 0` traverses the shared network channel regardless of task core placement.
+- **`CommMode::LocalityAware`:** If both endpoints `src` and `dst` have `pinned_core` set to the exact same `CoreId`, the edge bypasses the network channel (`local_transfer = true`, `t_tx = 0` in `compute_dag_urgency()`, delivered at `now_us` in Phase 1). Cross-core and unpinned edges still traverse the shared channel normally.
+- **Pinned Dispatch:** Ready tasks whose `pinned_core` is currently busy are deferred in Phase 2 and re-enqueued into the scheduler without altering their `enqueue_seq`.

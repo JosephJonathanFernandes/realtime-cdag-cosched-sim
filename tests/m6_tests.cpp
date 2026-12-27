@@ -104,4 +104,88 @@ TEST(WorkloadGeneratorTest, ZeroCCRProducesZeroMessageSizes) {
     }
 }
 
+TEST(LocalityAwareTest, SameCorePinnedEdgeBypassesNetworkChannel) {
+    sim::DAG dag(1, 0, 100);
+    dag.add_task(1, 20);
+    dag.add_task(2, 15);
+    dag.add_edge(1, 2, 50, 10);
+    dag.set_task_core(1, 1);
+    dag.set_task_core(2, 1);
+
+    sim::FIFOScheduler cpu;
+    sim::FIFONetworkScheduler net;
+    SimulationEngine eng(2, cpu, 1'000'000, net, 1);
+    eng.set_comm_mode(sim::CommMode::LocalityAware);
+    eng.add_dag(dag);
+    const SimulationResult res = eng.run();
+
+    EXPECT_TRUE(res.all_tasks_completed);
+    EXPECT_EQ(res.task_records.at({1, 1}).core_id, 1u);
+    EXPECT_EQ(res.task_records.at({1, 2}).core_id, 1u);
+    EXPECT_EQ(res.task_records.at({1, 2}).start_us, 20);
+    EXPECT_EQ(res.task_records.at({1, 2}).finish_us, 35);
+    EXPECT_EQ(res.makespan_us, 35);
+    EXPECT_TRUE(res.message_records.at(sim::MessageKey{1, 1, 2}).local_transfer);
+    EXPECT_EQ(res.network_metrics.local_transfers, 1u);
+    EXPECT_EQ(res.network_metrics.channel_transmitted_messages, 0u);
+    EXPECT_EQ(res.network_metrics.network_busy_time_us, 0);
+}
+
+TEST(LocalityAwareTest, CrossCorePinnedEdgeUsesNetworkChannel) {
+    sim::DAG dag(1, 0, 150);
+    dag.add_task(1, 20);
+    dag.add_task(2, 15);
+    dag.add_edge(1, 2, 50, 10);
+    dag.set_task_core(1, 0);
+    dag.set_task_core(2, 1);
+
+    sim::FIFOScheduler cpu;
+    sim::FIFONetworkScheduler net;
+    SimulationEngine eng(2, cpu, 1'000'000, net, 1);
+    eng.set_comm_mode(sim::CommMode::LocalityAware);
+    eng.add_dag(dag);
+    const SimulationResult res = eng.run();
+
+    EXPECT_EQ(res.task_records.at({1, 1}).core_id, 0u);
+    EXPECT_EQ(res.task_records.at({1, 2}).core_id, 1u);
+    EXPECT_EQ(res.task_records.at({1, 2}).start_us, 80);  // 20 + 50 + 10
+    EXPECT_EQ(res.makespan_us, 95);
+    EXPECT_FALSE(res.message_records.at(sim::MessageKey{1, 1, 2}).local_transfer);
+    EXPECT_EQ(res.network_metrics.local_transfers, 0u);
+    EXPECT_EQ(res.network_metrics.channel_transmitted_messages, 1u);
+    EXPECT_EQ(res.network_metrics.network_busy_time_us, 50);
+}
+
+TEST(LocalityAwareTest, AlwaysNetworkChargesSameCorePinnedEdge) {
+    sim::DAG dag(1, 0, 150);
+    dag.add_task(1, 20);
+    dag.add_task(2, 15);
+    dag.add_edge(1, 2, 50, 10);
+    dag.set_task_core(1, 1);
+    dag.set_task_core(2, 1);
+
+    sim::FIFOScheduler cpu;
+    sim::FIFONetworkScheduler net;
+    SimulationEngine eng(2, cpu, 1'000'000, net, 1);
+    eng.set_comm_mode(sim::CommMode::AlwaysNetwork);
+    eng.add_dag(dag);
+    const SimulationResult res = eng.run();
+
+    EXPECT_EQ(res.task_records.at({1, 2}).start_us, 80);  // Charged despite same core.
+    EXPECT_EQ(res.network_metrics.local_transfers, 0u);
+    EXPECT_EQ(res.network_metrics.channel_transmitted_messages, 1u);
+    EXPECT_EQ(res.network_metrics.network_busy_time_us, 50);
+}
+
+TEST(LocalityAwareTest, RejectsOutOfRangePinnedCore) {
+    sim::DAG dag(1, 0, 100);
+    dag.add_task(1, 10);
+    dag.set_task_core(1, 2);  // Out of range for 2 cores (valid: 0, 1).
+
+    sim::FIFOScheduler cpu;
+    sim::FIFONetworkScheduler net;
+    SimulationEngine eng(2, cpu, 1'000'000, net, 1);
+    EXPECT_THROW(eng.add_dag(dag), std::invalid_argument);
+}
+
 }  // namespace
