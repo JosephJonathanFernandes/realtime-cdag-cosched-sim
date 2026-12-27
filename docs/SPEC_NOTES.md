@@ -32,3 +32,32 @@ Explicitly deferred to later milestones:
 - **M3:** Network resource manager, bandwidth validation, serialization/propagation pipelining, zero-cost message delivery cascades.
 - **M4:** Conditional branches, guard predicates, AND/OR joins, branch pruning.
 - **M5:** Backward-propagated priority calculations (`W_rem`, `LCT`, `LST`, `LMD`, `LMS`), worked examples, baseline & branch-adaptive scheduling algorithms.
+
+## 3. Milestone 2 Design Decisions (Deadlines, Tardiness & Global EDF)
+
+- **Completion-Time Accounting vs. Explicit `DeadlineCheck` Events:**
+  Because our confirmed baseline policy continues executing jobs to completion after a deadline miss (never aborting or dropping unfinished work), an explicit `DeadlineCheck` event performs no state transition or dispatch action when `t = d_k`. Instead, `SimulationEngine` computes `F_k = max(finish_us)` when a job's final task completes and classifies:
+  - **On-time:** `F_k <= d_k`, `tardiness_us = 0`.
+  - **Missed:** `F_k > d_k`, `tardiness_us = F_k - d_k`.
+  This avoids unnecessary events in the priority queue (especially for M1 backward-compatible default-deadline DAGs with `d_k = INT64_MAX`) while guaranteeing exact deadline-boundary semantics (`F_k == d_k` is always on-time). If a later milestone introduces deadline-abort policies or mid-job miss notifications, an explicit rank-5 `DeadlineCheck` event can be added cleanly.
+- **Tardiness Metric Interpretation:**
+  `max_observed_tardiness_us` is strictly the maximum observed tardiness across the executed workload — it is **not** a formal mathematical worst-case response-time or tardiness bound.
+- **Global EDF Optimality Caveat:**
+  `GlobalEDFScheduler` is a standard deadline-aware baseline adapted to non-preemptive DAG execution using the owning job's absolute deadline `d_k`. It is **not** claimed optimal for non-preemptive tasks, multiprocessors, or DAG precedence constraints.
+
+## 4. Milestone 3 Design Decisions (Network Resource Simulation)
+
+- **Pipelined Channel Semantics:**
+  For any message with `M > 0` bits on a channel of bandwidth `B > 0` bps and propagation latency `L >= 0` us:
+  - Channel occupancy (serialization) is `[start, start + T_ser)` where `T_ser = ceil((M * 1'000'000) / B)`.
+  - `MSG_CHANNEL_FREE` fires at `start + T_ser`, making the channel immediately available for the next queued message even while the previous message is still propagating on the wire.
+  - `MSG_DELIVERED` fires at `start + T_ser + L`, satisfying that incoming dependency at the destination task.
+- **Zero-Size Edge Semantics:**
+  - `M == 0 && L == 0` (**pure precedence edge**): bypasses network channel occupancy and schedules `MSG_DELIVERED` at `now_us`. Because Phase 1 drains in a fixed-point loop (`while (!eq.empty() && eq.top().timestamp_us == now_us)`), the delivery is processed at `now_us` before Phase 2 dispatches any CPU task or network message.
+  - `M == 0 && L > 0` (**zero-serialization delayed edge**): occupies zero channel serialization time (bypasses the shared channel queue so it does not consume bandwidth or block `M > 0` frames) and schedules `MSG_DELIVERED` at `now_us + L` (overflow-checked).
+- **Portable Overflow-Safe Ceiling Math:**
+  `compute_serialization_time_us(M, B)` splits `M = q * B + r` (`0 <= r < B`), checks `q <= INT64_MAX / 1'000'000`, and computes `ceil((r * 1'000'000) / B)` via 20-bit binary long division in `uint64_t` with zero floating point and zero compiler extensions.
+- **Event Ordering (Phase 1 Ranks):**
+  `1. JobRelease`, `2. TaskComplete`, `3. MsgChannelFree`, `4. MsgDelivered`. Ties break deterministically by ascending `(job_id, task_id, dst_task_id, seq_id)`.
+- **Network Utilization Definition:**
+  `network_utilization = network_busy_time_us / (num_channels * makespan_us)` (when `makespan_us > 0`), counting only serialization occupancy (`T_ser`), not propagation time.

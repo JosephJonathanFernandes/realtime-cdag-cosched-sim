@@ -1,6 +1,7 @@
 #include "sim/dag.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <queue>
 #include <set>
 #include <stdexcept>
@@ -8,8 +9,39 @@
 
 namespace sim {
 
+DAG::DAG(JobId job_id, TimeUs release_time_us, TimeUs relative_deadline_us)
+    : job_id_(job_id),
+      release_time_us_(release_time_us),
+      relative_deadline_us_(relative_deadline_us) {}
+
 DAG::DAG(JobId job_id, TimeUs release_time_us)
-    : job_id_(job_id), release_time_us_(release_time_us) {}
+    : job_id_(job_id),
+      release_time_us_(release_time_us),
+      relative_deadline_us_(
+          (release_time_us >= 0 &&
+           release_time_us < std::numeric_limits<TimeUs>::max())
+              ? (std::numeric_limits<TimeUs>::max() - release_time_us)
+              : 1) {}
+
+TimeUs DAG::absolute_deadline_us() const {
+    if (release_time_us_ < 0) {
+        throw std::invalid_argument(
+            "Cannot compute absolute deadline for negative release time: " +
+            std::to_string(release_time_us_));
+    }
+    if (relative_deadline_us_ <= 0) {
+        throw std::invalid_argument(
+            "Cannot compute absolute deadline for non-positive relative deadline: " +
+            std::to_string(relative_deadline_us_));
+    }
+    if (relative_deadline_us_ > std::numeric_limits<TimeUs>::max() - release_time_us_) {
+        throw std::overflow_error(
+            "Absolute deadline overflow: release_time_us=" +
+            std::to_string(release_time_us_) + " + relative_deadline_us=" +
+            std::to_string(relative_deadline_us_) + " exceeds TimeUs::max.");
+    }
+    return release_time_us_ + relative_deadline_us_;
+}
 
 void DAG::add_task(TaskId id, TimeUs exec_time_us) {
     if (task_index_.find(id) != task_index_.end()) {
@@ -20,22 +52,48 @@ void DAG::add_task(TaskId id, TimeUs exec_time_us) {
     tasks_.push_back(Task{id, exec_time_us});
     task_index_[id] = idx;
     adj_[id] = {};
+    out_edges_[id] = {};
     in_degree_[id] = 0;
 }
 
 void DAG::add_edge(TaskId src, TaskId dst) {
-    edges_.push_back(Edge{src, dst});
-    if (task_index_.find(src) != task_index_.end() &&
-        task_index_.find(dst) != task_index_.end()) {
-        adj_[src].push_back(dst);
-        ++in_degree_[dst];
+    add_edge(src, dst, 0, 0);
+}
+
+void DAG::add_edge(TaskId src, TaskId dst, Bits message_size_bits, TimeUs prop_latency_us) {
+    if (task_index_.find(src) == task_index_.end()) {
+        throw std::invalid_argument(
+            "Cannot add edge: source task ID " + std::to_string(src) +
+            " has not been added yet (task-first construction required).");
     }
+    if (task_index_.find(dst) == task_index_.end()) {
+        throw std::invalid_argument(
+            "Cannot add edge: destination task ID " + std::to_string(dst) +
+            " has not been added yet (task-first construction required).");
+    }
+    Edge edge{src, dst, message_size_bits, prop_latency_us};
+    edges_.push_back(edge);
+    adj_[src].push_back(dst);
+    out_edges_[src].push_back(edge);
+    ++in_degree_[dst];
 }
 
 ValidationResult DAG::validate() const {
     if (release_time_us_ < 0) {
         return ValidationResult::failure(
             "Negative release time: " + std::to_string(release_time_us_));
+    }
+
+    if (relative_deadline_us_ <= 0) {
+        return ValidationResult::failure(
+            "Non-positive relative deadline: " + std::to_string(relative_deadline_us_));
+    }
+
+    if (relative_deadline_us_ > std::numeric_limits<TimeUs>::max() - release_time_us_) {
+        return ValidationResult::failure(
+            "Absolute deadline overflow: release_time_us=" +
+            std::to_string(release_time_us_) + " + relative_deadline_us=" +
+            std::to_string(relative_deadline_us_) + " exceeds TimeUs::max.");
     }
 
     if (!duplicate_errors_.empty()) {
@@ -67,6 +125,16 @@ ValidationResult DAG::validate() const {
         if (e.src == e.dst) {
             return ValidationResult::failure(
                 "Self-loop detected on task ID: " + std::to_string(e.src));
+        }
+        if (e.message_size_bits < 0) {
+            return ValidationResult::failure(
+                "Edge " + std::to_string(e.src) + " -> " + std::to_string(e.dst) +
+                " has negative message size: " + std::to_string(e.message_size_bits));
+        }
+        if (e.prop_latency_us < 0) {
+            return ValidationResult::failure(
+                "Edge " + std::to_string(e.src) + " -> " + std::to_string(e.dst) +
+                " has negative propagation latency: " + std::to_string(e.prop_latency_us));
         }
         const auto key = std::make_pair(e.src, e.dst);
         if (!seen_edges.insert(key).second) {
@@ -144,6 +212,14 @@ const std::vector<TaskId>& DAG::successors(TaskId id) const {
     const auto it = adj_.find(id);
     if (it == adj_.end()) {
         return empty_successors_;
+    }
+    return it->second;
+}
+
+const std::vector<Edge>& DAG::outgoing_edges(TaskId id) const {
+    const auto it = out_edges_.find(id);
+    if (it == out_edges_.end()) {
+        return empty_edges_;
     }
     return it->second;
 }

@@ -20,21 +20,41 @@ struct ValidationResult {
 
 class DAG {
 public:
+    // Constructs a DAG with an explicit positive relative deadline D_k.
+    // Absolute deadline is d_k = R_k + D_k (integer microseconds).
+    DAG(JobId job_id, TimeUs release_time_us, TimeUs relative_deadline_us);
+
+    // Backward-compatible M1 constructor: assigns the largest representable
+    // relative deadline (INT64_MAX - R_k) when release_time_us >= 0.
     DAG(JobId job_id, TimeUs release_time_us);
 
     void add_task(TaskId id, TimeUs exec_time_us);
+
+    // Task-first construction contract: both endpoint tasks (src and dst) must
+    // already exist via add_task() before calling add_edge(). Throws
+    // std::invalid_argument without modifying the DAG if either endpoint is missing.
+    // The 2-arg overload creates a zero-size, zero-latency pure precedence edge.
     void add_edge(TaskId src, TaskId dst);
+    void add_edge(TaskId src, TaskId dst, Bits message_size_bits, TimeUs prop_latency_us);
 
     JobId job_id() const { return job_id_; }
     TimeUs release_time_us() const { return release_time_us_; }
+    TimeUs relative_deadline_us() const { return relative_deadline_us_; }
+
+    // Returns absolute deadline d_k = release_time_us_ + relative_deadline_us_.
+    // Throws std::invalid_argument if inputs are negative/non-positive and
+    // std::overflow_error if the sum overflows TimeUs.
+    TimeUs absolute_deadline_us() const;
 
     const std::vector<Task>& tasks() const { return tasks_; }
     const std::vector<Edge>& edges() const { return edges_; }
 
     // Validates structural and timing invariants:
     // - release_time_us >= 0
+    // - relative_deadline_us > 0 and release_time_us + relative_deadline_us fits in TimeUs
     // - non-empty task set, unique task IDs, exec_time_us > 0
     // - edge endpoints exist, no self-loops, no duplicate edges
+    // - message_size_bits >= 0 and prop_latency_us >= 0 for every edge
     // - acyclic graph (checked via Kahn's algorithm)
     ValidationResult validate() const;
 
@@ -43,12 +63,14 @@ public:
     std::vector<TaskId> topological_order() const;
 
     const std::vector<TaskId>& successors(TaskId id) const;
+    const std::vector<Edge>& outgoing_edges(TaskId id) const;
     std::size_t in_degree(TaskId id) const;
     const Task& task(TaskId id) const;
 
 private:
     JobId job_id_ = 0;
     TimeUs release_time_us_ = 0;
+    TimeUs relative_deadline_us_ = 0;
 
     std::vector<Task> tasks_;
     std::vector<Edge> edges_;
@@ -56,9 +78,11 @@ private:
     // Populated lazily or via build_indices() helpers; kept simple for M1.
     std::unordered_map<TaskId, std::size_t> task_index_;
     std::unordered_map<TaskId, std::vector<TaskId>> adj_;
+    std::unordered_map<TaskId, std::vector<Edge>> out_edges_;
     std::unordered_map<TaskId, std::size_t> in_degree_;
     std::vector<std::string> duplicate_errors_;
     std::vector<TaskId> empty_successors_;
+    std::vector<Edge> empty_edges_;
 };
 
 }  // namespace sim

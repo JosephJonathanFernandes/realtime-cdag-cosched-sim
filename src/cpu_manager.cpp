@@ -49,18 +49,26 @@ void CPUResourceManager::assign(CoreId core_id, JobId job_id, TaskId task_id,
     history_.push_back(ExecutionInterval{core_id, job_id, task_id, start_us, end_us});
 }
 
-void CPUResourceManager::release(CoreId core_id, TimeUs now_us) {
+void CPUResourceManager::release(CoreId core_id, JobId job_id, TaskId task_id,
+                                 TimeUs now_us) {
     if (core_id >= core_busy_.size()) {
         throw std::invalid_argument("Invalid core_id: " + std::to_string(core_id));
     }
-    if (!core_busy_[core_id].busy) {
+    const ActiveSlot& slot = core_busy_[core_id];
+    if (!slot.busy) {
         throw std::logic_error("Core " + std::to_string(core_id) + " is not busy.");
     }
-    if (core_busy_[core_id].end_us != now_us) {
+    if (slot.job_id != job_id || slot.task_id != task_id) {
+        throw std::logic_error(
+            "Core " + std::to_string(core_id) + " ownership mismatch: expected (" +
+            std::to_string(slot.job_id) + ", " + std::to_string(slot.task_id) +
+            "), got (" + std::to_string(job_id) + ", " + std::to_string(task_id) + ").");
+    }
+    if (slot.end_us != now_us) {
         throw std::logic_error(
             "Core " + std::to_string(core_id) + " released at " +
             std::to_string(now_us) + " instead of scheduled end " +
-            std::to_string(core_busy_[core_id].end_us));
+            std::to_string(slot.end_us));
     }
     core_busy_[core_id] = ActiveSlot{};
 }

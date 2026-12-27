@@ -10,15 +10,19 @@ namespace sim {
 
 enum class EventType : std::uint8_t {
     JobRelease = 1,
-    TaskComplete = 2
+    TaskComplete = 2,
+    MsgChannelFree = 3,
+    MsgDelivered = 4
 };
 
 struct Event {
     TimeUs timestamp_us = 0;
     EventType type = EventType::JobRelease;
     JobId job_id = 0;
-    TaskId task_id = 0;
-    CoreId core_id = 0;
+    TaskId task_id = 0;       // For message events: source task ID.
+    TaskId dst_task_id = 0;   // For message events: destination task ID.
+    CoreId core_id = 0;       // For TaskComplete events.
+    ChannelId channel_id = 0; // For MsgChannelFree / MsgDelivered events.
     std::uint64_t seq_id = 0;
 };
 
@@ -35,6 +39,9 @@ struct EventGreater {
         }
         if (a.task_id != b.task_id) {
             return a.task_id > b.task_id;
+        }
+        if (a.dst_task_id != b.dst_task_id) {
+            return a.dst_task_id > b.dst_task_id;
         }
         return a.seq_id > b.seq_id;
     }

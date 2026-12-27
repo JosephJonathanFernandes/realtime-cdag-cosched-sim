@@ -9,6 +9,8 @@
 #include "sim/cpu_scheduler.hpp"
 #include "sim/dag.hpp"
 #include "sim/event.hpp"
+#include "sim/network_manager.hpp"
+#include "sim/network_scheduler.hpp"
 #include "sim/types.hpp"
 
 namespace sim {
@@ -23,28 +25,110 @@ struct TaskRecord {
     TaskState state = TaskState::Pending;
 };
 
+struct MessageKey {
+    JobId job_id = 0;
+    TaskId src_task_id = 0;
+    TaskId dst_task_id = 0;
+
+    bool operator<(const MessageKey& other) const {
+        if (job_id != other.job_id) {
+            return job_id < other.job_id;
+        }
+        if (src_task_id != other.src_task_id) {
+            return src_task_id < other.src_task_id;
+        }
+        return dst_task_id < other.dst_task_id;
+    }
+};
+
+struct MessageRecord {
+    JobId job_id = 0;
+    TaskId src_task_id = 0;
+    TaskId dst_task_id = 0;
+    Bits size_bits = 0;
+    TimeUs prop_latency_us = 0;
+    TimeUs serialization_time_us = 0;
+    TimeUs ready_time_us = 0;
+    TimeUs tx_start_us = 0;
+    TimeUs ser_end_us = 0;
+    TimeUs delivery_us = 0;
+    TimeUs queue_wait_us = 0;
+    ChannelId channel_id = 0;
+    bool bypassed_channel = false;
+    bool delivered = false;
+};
+
+struct NetworkMetrics {
+    std::size_t total_messages = 0;
+    std::size_t channel_transmitted_messages = 0;
+    Bits total_transmitted_bits = 0;
+    TimeUs network_busy_time_us = 0;
+    double network_utilization = 0.0;
+    double mean_queue_wait_us = 0.0;
+};
+
 struct DispatchSnapshot {
     TimeUs timestamp_us = 0;
     std::size_t drained_event_count = 0;
     std::vector<std::pair<JobId, TaskId>> dispatched_tasks;
+    std::vector<MessageKey> dispatched_messages;
+};
+
+struct JobRecord {
+    JobId job_id = 0;
+    TimeUs release_time_us = 0;
+    TimeUs relative_deadline_us = 0;
+    TimeUs absolute_deadline_us = 0;
+    TimeUs completion_time_us = 0;
+    TimeUs tardiness_us = 0;
+    bool completed = false;
+    bool missed_deadline = false;
+};
+
+// Aggregate empirical metrics from a simulation run.
+// Note: max_observed_tardiness_us is strictly the maximum observed tardiness in
+// the simulated workload, NOT a formal mathematical worst-case bound.
+struct SimulationMetrics {
+    std::size_t total_jobs = 0;
+    std::size_t completed_jobs = 0;
+    std::size_t deadline_misses = 0;
+    double deadline_miss_ratio = 0.0;
+    double mean_tardiness_us = 0.0;
+    TimeUs max_observed_tardiness_us = 0;
 };
 
 struct SimulationResult {
     std::map<std::pair<JobId, TaskId>, TaskRecord> task_records;
+    std::map<JobId, JobRecord> job_records;
+    std::map<MessageKey, MessageRecord> message_records;
+    SimulationMetrics metrics;
+    NetworkMetrics network_metrics;
     std::vector<ExecutionInterval> cpu_history;
+    std::vector<TransmissionInterval> network_history;
     std::vector<DispatchSnapshot> dispatch_snapshots;
     std::vector<Event> processed_events;
     TimeUs makespan_us = 0;
     bool all_tasks_completed = false;
     bool no_cpu_overlaps = false;
+    bool no_network_overlaps = true;
 };
 
 class SimulationEngine {
 public:
+    // CPU-only mode (M1/M2 compatible). Rejects DAGs with non-zero message size
+    // or propagation latency in add_dag().
     SimulationEngine(std::uint32_t num_cores, ICPUScheduler& scheduler);
 
+    // Network-enabled mode (M3). Validates num_cores >= 1, num_channels >= 1,
+    // and network_bandwidth_bps > 0.
+    SimulationEngine(std::uint32_t num_cores, ICPUScheduler& scheduler,
+                     BitsPerSec network_bandwidth_bps,
+                     INetworkScheduler& net_scheduler,
+                     std::uint32_t num_channels = 1);
+
     // Validates and registers a DAG job. Throws std::invalid_argument if DAG is
-    // invalid or job_id is already registered.
+    // invalid, job_id is already registered, or CPU-only mode receives a DAG
+    // with non-zero message size / propagation latency.
     void add_dag(const DAG& dag);
 
     // Runs discrete-event simulation with Two-Phase same-timestamp draining.
@@ -53,6 +137,10 @@ public:
 private:
     std::uint32_t num_cores_ = 0;
     ICPUScheduler& scheduler_;
+    bool network_enabled_ = false;
+    BitsPerSec network_bandwidth_bps_ = 0;
+    std::uint32_t num_channels_ = 0;
+    INetworkScheduler* net_scheduler_ = nullptr;
     std::map<JobId, DAG> dags_;
 };
 

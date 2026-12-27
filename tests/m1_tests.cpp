@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -71,18 +72,75 @@ TEST(DAGValidationTest, RejectsNegativeReleaseTime) {
 TEST(DAGValidationTest, RejectsInvalidEndpointsAndSelfLoop) {
     DAG missing_src(1, 0);
     missing_src.add_task(1, 10);
-    missing_src.add_edge(99, 1);
-    EXPECT_FALSE(missing_src.validate().ok);
+    EXPECT_THROW(missing_src.add_edge(99, 1), std::invalid_argument);
+    EXPECT_TRUE(missing_src.edges().empty());
 
     DAG missing_dst(2, 0);
     missing_dst.add_task(1, 10);
-    missing_dst.add_edge(1, 99);
-    EXPECT_FALSE(missing_dst.validate().ok);
+    EXPECT_THROW(missing_dst.add_edge(1, 99), std::invalid_argument);
+    EXPECT_TRUE(missing_dst.edges().empty());
 
     DAG self_loop(3, 0);
     self_loop.add_task(1, 10);
     self_loop.add_edge(1, 1);
     EXPECT_FALSE(self_loop.validate().ok);
+}
+
+TEST(DAGValidationTest, RejectsEdgeBeforeTasksAdded) {
+    // Regression test for review bug: edges added before tasks must be rejected
+    // immediately rather than leaving stale adjacency/in-degree indexes.
+    DAG dag(1, 0);
+    EXPECT_THROW(dag.add_edge(1, 2), std::invalid_argument);
+    EXPECT_THROW(dag.add_edge(2, 1), std::invalid_argument);
+    EXPECT_TRUE(dag.edges().empty());
+
+    // Subsequent task additions remain clean and consistent with empty edge list.
+    dag.add_task(1, 10);
+    dag.add_task(2, 20);
+    EXPECT_TRUE(dag.validate().ok);
+    EXPECT_EQ(dag.in_degree(1), 0u);
+    EXPECT_EQ(dag.in_degree(2), 0u);
+    EXPECT_TRUE(dag.successors(1).empty());
+    EXPECT_TRUE(dag.successors(2).empty());
+}
+
+TEST(DAGValidationTest, RejectsTwoNodeCycle) {
+    DAG dag(1, 0);
+    dag.add_task(1, 10);
+    dag.add_task(2, 10);
+    dag.add_edge(1, 2);
+    dag.add_edge(2, 1);
+    EXPECT_FALSE(dag.validate().ok);
+
+    FIFOScheduler sched;
+    SimulationEngine engine(2, sched);
+    EXPECT_THROW(engine.add_dag(dag), std::invalid_argument);
+}
+
+TEST(DAGValidationTest, InDegreeAndSuccessorsConsistent) {
+    DAG dag(1, 0);
+    dag.add_task(1, 10);
+    dag.add_task(2, 20);
+    dag.add_task(3, 30);
+    dag.add_task(4, 40);
+    dag.add_edge(1, 2);
+    dag.add_edge(1, 3);
+    dag.add_edge(2, 4);
+    dag.add_edge(3, 4);
+
+    ASSERT_TRUE(dag.validate().ok);
+    EXPECT_EQ(dag.in_degree(1), 0u);
+    EXPECT_EQ(dag.in_degree(2), 1u);
+    EXPECT_EQ(dag.in_degree(3), 1u);
+    EXPECT_EQ(dag.in_degree(4), 2u);
+
+    const std::vector<sim::TaskId> succ1 = {2, 3};
+    const std::vector<sim::TaskId> succ2 = {4};
+    const std::vector<sim::TaskId> succ3 = {4};
+    EXPECT_EQ(dag.successors(1), succ1);
+    EXPECT_EQ(dag.successors(2), succ2);
+    EXPECT_EQ(dag.successors(3), succ3);
+    EXPECT_TRUE(dag.successors(4).empty());
 }
 
 TEST(DAGValidationTest, RejectsDuplicateEdge) {
@@ -411,11 +469,77 @@ TEST(SimulationTest, DeterministicRepeatedRuns) {
     }
 }
 
+TEST(SimulationTest, ThrowsOnTimestampOverflow) {
+    constexpr sim::TimeUs kMax = std::numeric_limits<sim::TimeUs>::max();
+    DAG dag(1, kMax - 10);
+    dag.add_task(1, 20);  // (kMax - 10) + 20 overflows int64_t.
+
+    FIFOScheduler sched;
+    SimulationEngine engine(1, sched);
+    engine.add_dag(dag);
+    EXPECT_THROW(engine.run(), std::overflow_error);
+}
+
+TEST(SimulationTest, AllowsExactMaxTimestampBoundary) {
+    constexpr sim::TimeUs kMax = std::numeric_limits<sim::TimeUs>::max();
+    DAG dag(1, kMax - 10);
+    dag.add_task(1, 10);  // (kMax - 10) + 10 == kMax (no overflow).
+
+    FIFOScheduler sched;
+    SimulationEngine engine(1, sched);
+    engine.add_dag(dag);
+    const SimulationResult res = engine.run();
+
+    EXPECT_TRUE(res.all_tasks_completed);
+    EXPECT_TRUE(res.no_cpu_overlaps);
+    EXPECT_EQ(res.task_records.at({1, 1}).start_us, kMax - 10);
+    EXPECT_EQ(res.task_records.at({1, 1}).finish_us, kMax);
+    EXPECT_EQ(res.makespan_us, kMax);
+}
+
 TEST(CPUResourceManagerTest, DetectsOverlapAttempt) {
     CPUResourceManager cpu(1);
     cpu.assign(0, 1, 1, 10, 50);
-    cpu.release(0, 50);
+    cpu.release(0, 1, 1, 50);
     EXPECT_THROW(cpu.assign(0, 1, 2, 40, 60), std::logic_error);
+}
+
+TEST(CPUResourceManagerTest, RejectsReleaseOfIdleCore) {
+    CPUResourceManager cpu(1);
+    EXPECT_THROW(cpu.release(0, 1, 1, 10), std::logic_error);
+}
+
+TEST(CPUResourceManagerTest, RejectsReleaseAtIncorrectTimestamp) {
+    CPUResourceManager cpu(1);
+    cpu.assign(0, 1, 1, 10, 50);
+    EXPECT_THROW(cpu.release(0, 1, 1, 49), std::logic_error);
+    EXPECT_THROW(cpu.release(0, 1, 1, 51), std::logic_error);
+    EXPECT_NO_THROW(cpu.release(0, 1, 1, 50));
+}
+
+TEST(CPUResourceManagerTest, RejectsReleaseWithWrongOwnership) {
+    CPUResourceManager cpu(1);
+    cpu.assign(0, 7, 42, 10, 50);
+    EXPECT_THROW(cpu.release(0, 8, 42, 50), std::logic_error);  // Wrong job_id.
+    EXPECT_THROW(cpu.release(0, 7, 99, 50), std::logic_error);  // Wrong task_id.
+    EXPECT_NO_THROW(cpu.release(0, 7, 42, 50));
+}
+
+TEST(CPUResourceManagerTest, RejectsAssignToInvalidCoreAndBusyCore) {
+    CPUResourceManager cpu(2);
+    EXPECT_THROW(cpu.assign(2, 1, 1, 0, 10), std::invalid_argument);
+    cpu.assign(0, 1, 1, 0, 50);
+    EXPECT_THROW(cpu.assign(0, 1, 2, 10, 60), std::logic_error);
+}
+
+TEST(CPUResourceManagerTest, AllowsBackToBackIntervals) {
+    CPUResourceManager cpu(1);
+    cpu.assign(0, 1, 1, 0, 50);
+    cpu.release(0, 1, 1, 50);
+    cpu.assign(0, 1, 2, 50, 90);
+    cpu.release(0, 1, 2, 90);
+    EXPECT_TRUE(cpu.verify_no_overlaps());
+    EXPECT_EQ(cpu.history().size(), 2u);
 }
 
 }  // namespace

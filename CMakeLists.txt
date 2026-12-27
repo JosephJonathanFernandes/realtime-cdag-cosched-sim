@@ -9,7 +9,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(sim_core STATIC
     src/dag.cpp
     src/cpu_manager.cpp
+    src/network_manager.cpp
     src/fifo_scheduler.cpp
+    src/fifo_network_scheduler.cpp
+    src/edf_scheduler.cpp
     src/simulation_engine.cpp
 )
 
@@ -55,3 +58,39 @@ endif()
 
 include(GoogleTest)
 gtest_discover_tests(m1_tests)
+
+add_executable(m2_tests
+    tests/m2_tests.cpp
+)
+
+target_link_libraries(m2_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m2_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m2_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m2_tests)
+
+add_executable(m3_tests
+    tests/m3_tests.cpp
+)
+
+target_link_libraries(m3_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m3_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m3_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m3_tests)

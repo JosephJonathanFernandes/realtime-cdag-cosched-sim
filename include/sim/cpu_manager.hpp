@@ -31,8 +31,9 @@ public:
     // non-positive duration, or interval overlap with prior history on that core.
     void assign(CoreId core_id, JobId job_id, TaskId task_id, TimeUs start_us, TimeUs end_us);
 
-    // Releases core_id at now_us. Throws on invalid core, idle core, or wrong time.
-    void release(CoreId core_id, TimeUs now_us);
+    // Releases core_id at now_us for the owning (job_id, task_id). Throws on
+    // invalid core, idle core, mismatched job/task ownership, or wrong timestamp.
+    void release(CoreId core_id, JobId job_id, TaskId task_id, TimeUs now_us);
 
     void reset();
 
