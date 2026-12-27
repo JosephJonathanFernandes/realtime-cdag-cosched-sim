@@ -35,4 +35,31 @@ struct GeneratedJob {
 std::vector<GeneratedJob> generate_workload(const WorkloadConfig& cfg,
                                             std::uint64_t seed);
 
+struct RandomCDAGConfig {
+    std::uint32_t num_branches = 3;        // Multi-way outer branch count in [2, 4]
+    bool include_nested_branch = true;     // Nest a 2-way branch inside arm 0
+    std::uint32_t parallel_width = 2;      // Mandatory parallel tasks in [1, 3]
+    BitsPerSec bandwidth_bps = 1'000'000;
+    double target_ccr = 0.8;
+    double branch_asymmetry = 5.0;
+    double light_branch_prob = 0.5;
+    TimeUs prop_latency_us = 10;
+    double deadline_slack_factor = 1.45;
+};
+
+// Generates a single valid multi-way + optionally nested conditional DAG with
+// pre-sampled branch outcomes and parallel mandatory tasks.
+GeneratedJob generate_random_cdag(JobId job_id, TimeUs release_us,
+                                  const RandomCDAGConfig& cfg,
+                                  std::uint64_t seed);
+
+// Generates a multi-job workload of parameterized random c-DAGs calibrated to
+// `target_utilization` across `num_cores`.
+std::vector<GeneratedJob> generate_random_cdag_workload(
+    std::size_t num_jobs,
+    std::uint32_t num_cores,
+    double target_utilization,
+    const RandomCDAGConfig& cfg,
+    std::uint64_t seed);
+
 }  // namespace sim
