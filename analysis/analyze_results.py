@@ -177,6 +177,8 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "C_Asymmetry": "branch_asymmetry",
         "D_Cores": "num_cores",
         "E_Topology": "correlated",
+        "F_ModerateCCR": "target_ccr",
+        "G_Locality": "comm_mode",
     }
 
     for sweep, x_col in sweep_x.items():
@@ -219,6 +221,34 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def plot_locality(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "G_Locality"]
+    if sub.empty:
+        return
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0"]
+    x = np.arange(len(pols))
+    width = 0.36
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    for i, mode in enumerate(["AlwaysNetwork", "LocalityAware"]):
+        means, errs = [], []
+        for pol in pols:
+            s = sub[(sub["comm_mode"] == mode) & (sub["policy"] == pol)]["dmr"]
+            means.append(s.mean() * 100.0)
+            errs.append(ci95(s) * 100.0)
+        offset = -width / 2.0 if i == 0 else width / 2.0
+        color = "#1f77b4" if i == 0 else "#2ca02c"
+        ax.bar(x + offset, means, width, yerr=errs, capsize=3, label=mode, color=color, alpha=0.88)
+    ax.set_xticks(x)
+    ax.set_xticklabels([POLICY_LABELS[p] for p in pols], fontsize=8)
+    ax.set_ylabel("Deadline Miss Ratio (%)")
+    ax.set_title("Always-Network vs. Locality-Aware (Critical-Chain Core Affinity, CCR=1.5)")
+    ax.grid(True, axis="y", alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -240,8 +270,12 @@ def main() -> None:
                res_dir / "fig4_core_scaling.png")
     plot_gantt(gantt_csv, res_dir / "fig5_gantt_comparison.png")
     plot_topology(res_dir / "fig6_cdag_topology.png")
+    plot_sweep(df, "F_ModerateCCR", "target_ccr", "Target CCR (Moderate-Congestion Window)",
+               "DMR vs. Moderate CCR (U=0.80, slack=1.60, m=4)",
+               res_dir / "fig7_moderate_congestion.png")
+    plot_locality(df, res_dir / "fig8_locality_comparison.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 6 figures and results/summary_report.md.")
+    print("Generated 8 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,26 @@ using namespace sim;
 struct SweepPoint {
     std::string sweep_name;
     WorkloadConfig cfg;
+    CommMode comm_mode = CommMode::AlwaysNetwork;
+    bool apply_affinity = false;
 };
+
+void apply_critical_chain_affinity(std::vector<GeneratedJob>& jobs, std::uint32_t m) {
+    for (std::size_t k = 0; k < jobs.size(); ++k) {
+        const CoreId main_core = static_cast<CoreId>(k % m);
+        const CoreId branch_core = static_cast<CoreId>((k + 1) % m);
+        const CoreId par_core = static_cast<CoreId>((k + 2) % m);
+        DAG& d = jobs[k].dag;
+        // Correlated topology tasks: 1=A, 2=C1, 3=X, 4=H, 5=L, 6=J, 7=P
+        d.set_task_core(1, main_core);
+        d.set_task_core(3, main_core);
+        d.set_task_core(4, main_core);
+        d.set_task_core(5, main_core);
+        d.set_task_core(6, main_core);
+        d.set_task_core(2, branch_core);
+        d.set_task_core(7, par_core);
+    }
+}
 
 struct PolicyBundle {
     std::string name;
@@ -185,31 +204,44 @@ int main(int argc, char* argv[]) {
     for (double ccr : {0.1, 1.0, 3.0, 5.0}) {
         WorkloadConfig c = base_cfg();
         c.target_ccr = ccr;
-        points.push_back({"A_CCR", c});
+        points.push_back({"A_CCR", c, CommMode::AlwaysNetwork, false});
     }
     // Sweep B: Utilization & Overload (0.40 .. 1.30)
     for (double u : {0.40, 0.70, 0.95, 1.15, 1.30}) {
         WorkloadConfig c = base_cfg();
         c.target_utilization = u;
-        points.push_back({"B_Utilization", c});
+        points.push_back({"B_Utilization", c, CommMode::AlwaysNetwork, false});
     }
     // Sweep C: Branch Asymmetry Ratio (1:1, 3:1, 10:1)
     for (double rho : {1.0, 3.0, 10.0}) {
         WorkloadConfig c = base_cfg();
         c.branch_asymmetry = rho;
-        points.push_back({"C_Asymmetry", c});
+        points.push_back({"C_Asymmetry", c, CommMode::AlwaysNetwork, false});
     }
     // Sweep D: CPU Core Scaling (2, 4, 8)
     for (std::uint32_t m : {2u, 4u, 8u}) {
         WorkloadConfig c = base_cfg();
         c.num_cores = m;
-        points.push_back({"D_Cores", c});
+        points.push_back({"D_Cores", c, CommMode::AlwaysNetwork, false});
     }
     // Sweep E: Topology Ablation (simple if-else vs. correlated parallel branch)
     for (bool corr : {false, true}) {
         WorkloadConfig c = base_cfg();
         c.correlated_topology = corr;
-        points.push_back({"E_Topology", c});
+        points.push_back({"E_Topology", c, CommMode::AlwaysNetwork, false});
+    }
+    // Sweep F: Moderate-Congestion Regime (unsaturated sweet spot, slack=1.6)
+    for (double ccr : {0.25, 0.40, 0.55, 0.70}) {
+        WorkloadConfig c = base_cfg();
+        c.target_utilization = 0.80;
+        c.target_ccr = ccr;
+        c.deadline_slack_factor = 1.60;
+        points.push_back({"F_ModerateCCR", c, CommMode::AlwaysNetwork, false});
+    }
+    // Sweep G: Always-Network vs. Locality-Aware (critical-chain core affinity)
+    for (CommMode cm : {CommMode::AlwaysNetwork, CommMode::LocalityAware}) {
+        WorkloadConfig c = base_cfg();
+        points.push_back({"G_Locality", c, cm, true});
     }
 
     std::ofstream out(out_csv);
@@ -217,7 +249,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,target_u,target_ccr,branch_asymmetry,correlated,policy,"
+    out << "sweep,seed,num_cores,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,wall_time_us\n";
@@ -231,12 +263,16 @@ int main(int argc, char* argv[]) {
     for (const SweepPoint& sp : points) {
         for (std::size_t s = 0; s < num_seeds; ++s) {
             const std::uint64_t seed = seed_base + s;
-            const auto jobs = generate_workload(sp.cfg, seed);
+            auto jobs = generate_workload(sp.cfg, seed);
+            if (sp.apply_affinity) {
+                apply_critical_chain_affinity(jobs, sp.cfg.num_cores);
+            }
 
             for (const std::string& pol_name : policies) {
                 PolicyBundle pb = make_policy(pol_name);
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
                                      sp.cfg.bandwidth_bps, *pb.net, 1);
+                eng.set_comm_mode(sp.comm_mode);
                 for (const auto& j : jobs) {
                     eng.add_dag(j.dag, j.outcomes);
                 }
@@ -276,6 +312,7 @@ int main(int argc, char* argv[]) {
                     << sp.cfg.target_ccr << ","
                     << sp.cfg.branch_asymmetry << ","
                     << (sp.cfg.correlated_topology ? 1 : 0) << ","
+                    << (sp.comm_mode == CommMode::LocalityAware ? "LocalityAware" : "AlwaysNetwork") << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","
