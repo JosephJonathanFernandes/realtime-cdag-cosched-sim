@@ -1,0 +1,22 @@
+# Build artifacts
+build/
+out/
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.dll
+
+# Packaged archives
+*.zip
+
+# IDE / editor files
+.vscode/
+.vs/
+CMakeUserPresets.json
+
+# Python analysis artifacts (future M6)
+__pycache__/
+*.pyc
+.venv/
