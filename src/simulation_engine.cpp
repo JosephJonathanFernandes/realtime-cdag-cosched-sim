@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -131,13 +132,23 @@ SimulationResult SimulationEngine::run() {
     std::map<JobId, std::size_t> remaining_job_tasks;
     std::map<MessageKey, EdgeStatus> edge_status;
     std::map<JobId, std::vector<Edge>> deferred_edges;
+    std::map<JobId, std::set<TaskId>> job_pruned_tasks;
+    std::map<JobId, std::set<std::pair<TaskId, TaskId>>> job_pruned_edges;
     std::uint64_t next_task_enqueue_seq = 0;
     std::uint64_t next_msg_enqueue_seq = 0;
+    std::size_t cpu_decisions = 0;
+    std::size_t net_decisions = 0;
+    std::size_t branch_recomputes = 0;
 
     // Initialize task/job/message records, dependency counts, and JobRelease events.
     for (const auto& kv : dags_) {
         const JobId job_id = kv.first;
         const DAG& dag = kv.second;
+        const BitsPerSec bw = network_enabled_ ? network_bandwidth_bps_ : 0;
+        scheduler_.on_job_registered(dag, bw);
+        if (network_enabled_) {
+            net_scheduler_->on_job_registered(dag, bw);
+        }
         result.job_records[job_id] = JobRecord{
             job_id,
             dag.release_time_us(),
@@ -295,9 +306,11 @@ SimulationResult SimulationEngine::run() {
                 eq.push(Event{deliver_at, EventType::MsgDelivered, job_id,
                               e.src, e.dst, 0, 0, 0});
             } else {
+                const TimeUs job_deadline =
+                    result.job_records.at(job_id).absolute_deadline_us;
                 net_scheduler_->on_message_ready(ReadyMessageRef{
                     job_id, e.src, e.dst, e.message_size_bits,
-                    e.prop_latency_us, now_us, next_msg_enqueue_seq++});
+                    e.prop_latency_us, job_deadline, now_us, next_msg_enqueue_seq++});
             }
         }
     };
@@ -384,6 +397,7 @@ SimulationResult SimulationEngine::run() {
                             --remaining_job_tasks[ev.job_id];
                             ++jrec.pruned_tasks;
                             ++pruned_tasks_count;
+                            job_pruned_tasks[ev.job_id].insert(t.id);
                         } else {
                             pending_ids.push_back(t.id);
                         }
@@ -404,6 +418,7 @@ SimulationResult SimulationEngine::run() {
                             }
                             st = EdgeStatus::Pruned;
                             ++pruned_edges_count;
+                            job_pruned_edges[ev.job_id].insert({e.src, e.dst});
                             if (network_enabled_) {
                                 result.message_records.at(mkey).pruned = true;
                             }
@@ -414,6 +429,18 @@ SimulationResult SimulationEngine::run() {
                         ev.job_id, ev.task_id, outcome, now_us,
                         pruned_tasks_count, pruned_edges_count
                     });
+
+                    // Notify policy-agnostic schedulers of the resolved branch & pruned sets.
+                    const BitsPerSec bw = network_enabled_ ? network_bandwidth_bps_ : 0;
+                    scheduler_.on_branch_resolved(
+                        ev.job_id, dag, bw,
+                        job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id]);
+                    if (network_enabled_) {
+                        net_scheduler_->on_branch_resolved(
+                            ev.job_id, dag, bw,
+                            job_pruned_edges[ev.job_id], job_pruned_tasks[ev.job_id]);
+                    }
+                    ++branch_recomputes;
 
                     // Release any previously deferred outgoing edges whose guards
                     // just evaluated to True.
@@ -523,6 +550,18 @@ SimulationResult SimulationEngine::run() {
         }
 
         // Phase 2: Dispatch ready CPU tasks and ready network messages.
+        if (network_enabled_ && cpu.has_idle_core() && scheduler_.has_ready_tasks()) {
+            NetworkBacklogView view;
+            view.channel_residual_us = net->min_channel_residual_us(now_us);
+            for (const ReadyMessageRef& qm : net_scheduler_->pending_messages()) {
+                const TimeUs t_ser = compute_serialization_time_us(
+                    qm.size_bits, network_bandwidth_bps_);
+                view.queued_messages.push_back(QueuedMessageInfo{
+                    qm.job_id, qm.src_task_id, qm.dst_task_id, t_ser});
+            }
+            scheduler_.on_network_state_update(view);
+        }
+
         DispatchSnapshot snapshot;
         snapshot.timestamp_us = now_us;
         snapshot.drained_event_count = drained;
@@ -533,6 +572,7 @@ SimulationResult SimulationEngine::run() {
             if (!maybe_core.has_value() || !maybe_task.has_value()) {
                 break;
             }
+            ++cpu_decisions;
             const CoreId core_id = *maybe_core;
             const ReadyTaskRef ref = *maybe_task;
             const DAG& dag = dags_.at(ref.job_id);
@@ -565,6 +605,7 @@ SimulationResult SimulationEngine::run() {
                 if (!maybe_ch.has_value() || !maybe_msg.has_value()) {
                     break;
                 }
+                ++net_decisions;
                 const ChannelId ch_id = *maybe_ch;
                 const ReadyMessageRef mref = *maybe_msg;
                 const MessageKey mkey{mref.job_id, mref.src_task_id, mref.dst_task_id};
@@ -685,6 +726,9 @@ SimulationResult SimulationEngine::run() {
             static_cast<double>(tardiness_sum /
                                 static_cast<long double>(metrics.completed_jobs));
     }
+    metrics.cpu_schedule_decisions = cpu_decisions;
+    metrics.net_schedule_decisions = net_decisions;
+    metrics.branch_recomputes = branch_recomputes;
     result.metrics = metrics;
 
     return result;

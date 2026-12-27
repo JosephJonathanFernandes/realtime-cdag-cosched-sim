@@ -24,4 +24,8 @@ std::optional<ReadyMessageRef> FIFONetworkScheduler::select_next_message(
     return next;
 }
 
+std::vector<ReadyMessageRef> FIFONetworkScheduler::pending_messages() const {
+    return std::vector<ReadyMessageRef>(queue_.begin(), queue_.end());
+}
+
 }  // namespace sim

@@ -60,6 +60,10 @@ public:
     const std::vector<TransmissionInterval>& history() const { return history_; }
     TimeUs total_busy_time_us() const;
 
+    // Returns 0 if at least one channel is idle at now_us; otherwise returns the
+    // minimum residual non-preemptive serialization occupancy across busy channels.
+    TimeUs min_channel_residual_us(TimeUs now_us) const;
+
     // Independently verifies no two serialization windows overlap on any channel.
     bool verify_no_overlaps() const;
 

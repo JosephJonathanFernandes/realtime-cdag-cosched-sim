@@ -191,6 +191,20 @@ TimeUs NetworkResourceManager::total_busy_time_us() const {
     return total;
 }
 
+TimeUs NetworkResourceManager::min_channel_residual_us(TimeUs now_us) const {
+    if (has_idle_channel()) {
+        return 0;
+    }
+    TimeUs best = std::numeric_limits<TimeUs>::max();
+    for (const ActiveSlot& slot : channels_) {
+        const TimeUs rem = slot.ser_end_us > now_us ? (slot.ser_end_us - now_us) : 0;
+        if (rem < best) {
+            best = rem;
+        }
+    }
+    return best == std::numeric_limits<TimeUs>::max() ? 0 : best;
+}
+
 bool NetworkResourceManager::verify_no_overlaps() const {
     std::unordered_map<ChannelId, std::vector<TransmissionInterval>> per_channel;
     for (const TransmissionInterval& iv : history_) {
