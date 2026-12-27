@@ -1,13 +1,16 @@
 #include "sim/co_schedulers.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <string>
+#include <tuple>
 
 namespace sim {
 
 namespace {
+
+std::tuple<JobId, TaskId, TaskId> msg_key(const ReadyMessageRef& m) {
+    return std::make_tuple(m.job_id, m.src_task_id, m.dst_task_id);
+}
 
 bool task_tie_break_less(const ReadyTaskRef& a, const ReadyTaskRef& b) {
     if (a.ready_time_us != b.ready_time_us) {
@@ -54,33 +57,70 @@ std::optional<T> pop_best(std::vector<T>& items, LessFn less_fn) {
     return chosen;
 }
 
+std::vector<ReadyMessageRef> active_to_vec(
+    const std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef>& active) {
+    std::vector<ReadyMessageRef> out;
+    out.reserve(active.size());
+    for (const auto& kv : active) {
+        out.push_back(kv.second);
+    }
+    return out;
+}
+
 }  // namespace
 
 // ============================================================================
-// B2: EDFNetworkScheduler
+// B2: EDFNetworkScheduler (O(log N) heap)
 // ============================================================================
 
-void EDFNetworkScheduler::reset() { ready_.clear(); }
-void EDFNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) { ready_.push_back(msg); }
-bool EDFNetworkScheduler::has_ready_messages() const { return !ready_.empty(); }
-std::vector<ReadyMessageRef> EDFNetworkScheduler::pending_messages() const { return ready_; }
+bool EDFNetworkScheduler::Greater::operator()(const Entry& a, const Entry& b) const {
+    if (a.msg.job_deadline_us != b.msg.job_deadline_us) {
+        return a.msg.job_deadline_us > b.msg.job_deadline_us;
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
 
-std::optional<ReadyMessageRef> EDFNetworkScheduler::select_next_message(TimeUs /*now_us*/) {
-    return pop_best(ready_, [](const ReadyMessageRef& a, const ReadyMessageRef& b) {
-        if (a.job_deadline_us != b.job_deadline_us) {
-            return a.job_deadline_us < b.job_deadline_us;
-        }
-        return msg_tie_break_less(a, b);
-    });
+void EDFNetworkScheduler::reset() {
+    heap_ = {};
+    active_.clear();
+}
+
+void EDFNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
+    active_[msg_key(msg)] = msg;
+    heap_.push(Entry{msg});
+}
+
+bool EDFNetworkScheduler::has_ready_messages() const { return !active_.empty(); }
+std::vector<ReadyMessageRef> EDFNetworkScheduler::pending_messages() const {
+    return active_to_vec(active_);
+}
+
+std::optional<ReadyMessageRef> EDFNetworkScheduler::select_next_message(
+    TimeUs /*now_us*/) {
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyMessageRef next = heap_.top().msg;
+    heap_.pop();
+    active_.erase(msg_key(next));
+    return next;
 }
 
 // ============================================================================
-// B3: CriticalPathCPUScheduler / CriticalPathNetworkScheduler
+// B3: CriticalPathCPUScheduler / CriticalPathNetworkScheduler (O(log N) heap)
 // ============================================================================
+
+bool CriticalPathCPUScheduler::Greater::operator()(const Entry& a,
+                                                   const Entry& b) const {
+    if (a.w_rem != b.w_rem) {
+        return a.w_rem < b.w_rem;  // Larger W_rem first.
+    }
+    return task_tie_break_less(b.task, a.task);
+}
 
 void CriticalPathCPUScheduler::reset() {
     tables_.clear();
-    ready_.clear();
+    heap_ = {};
 }
 
 void CriticalPathCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -88,18 +128,21 @@ void CriticalPathCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
     tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
-void CriticalPathCPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
-bool CriticalPathCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+void CriticalPathCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    const TimeUs w = tables_.at(task.job_id).tasks.at(task.task_id).w_rem_us;
+    heap_.push(Entry{w, task});
+}
 
-std::optional<ReadyTaskRef> CriticalPathCPUScheduler::select_next_task(TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-        const TimeUs wa = tables_.at(a.job_id).tasks.at(a.task_id).w_rem_us;
-        const TimeUs wb = tables_.at(b.job_id).tasks.at(b.task_id).w_rem_us;
-        if (wa != wb) {
-            return wa > wb;  // Larger remaining critical path first.
-        }
-        return task_tie_break_less(a, b);
-    });
+bool CriticalPathCPUScheduler::has_ready_tasks() const { return !heap_.empty(); }
+
+std::optional<ReadyTaskRef> CriticalPathCPUScheduler::select_next_task(
+    TimeUs /*now_us*/) {
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyTaskRef next = heap_.top().task;
+    heap_.pop();
+    return next;
 }
 
 bool CriticalPathCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
@@ -108,9 +151,18 @@ bool CriticalPathCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
            tables_.at(running.job_id).tasks.at(running.task_id).w_rem_us;
 }
 
+bool CriticalPathNetworkScheduler::Greater::operator()(const Entry& a,
+                                                       const Entry& b) const {
+    if (a.w_rem != b.w_rem) {
+        return a.w_rem < b.w_rem;
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
+
 void CriticalPathNetworkScheduler::reset() {
     tables_.clear();
-    ready_.clear();
+    heap_ = {};
+    active_.clear();
 }
 
 void CriticalPathNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -119,36 +171,43 @@ void CriticalPathNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec 
 }
 
 void CriticalPathNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
-    ready_.push_back(msg);
+    const TimeUs w =
+        tables_.at(msg.job_id).edges.at({msg.src_task_id, msg.dst_task_id}).w_rem_us;
+    active_[msg_key(msg)] = msg;
+    heap_.push(Entry{w, msg});
 }
 
-bool CriticalPathNetworkScheduler::has_ready_messages() const { return !ready_.empty(); }
-
+bool CriticalPathNetworkScheduler::has_ready_messages() const { return !active_.empty(); }
 std::vector<ReadyMessageRef> CriticalPathNetworkScheduler::pending_messages() const {
-    return ready_;
+    return active_to_vec(active_);
 }
 
 std::optional<ReadyMessageRef> CriticalPathNetworkScheduler::select_next_message(
     TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyMessageRef& a, const ReadyMessageRef& b) {
-        const TimeUs wa =
-            tables_.at(a.job_id).edges.at({a.src_task_id, a.dst_task_id}).w_rem_us;
-        const TimeUs wb =
-            tables_.at(b.job_id).edges.at({b.src_task_id, b.dst_task_id}).w_rem_us;
-        if (wa != wb) {
-            return wa > wb;
-        }
-        return msg_tie_break_less(a, b);
-    });
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyMessageRef next = heap_.top().msg;
+    heap_.pop();
+    active_.erase(msg_key(next));
+    return next;
 }
 
 // ============================================================================
-// B4: HighestLevelCPUScheduler
+// B4: HighestLevelCPUScheduler (O(log N) heap)
 // ============================================================================
+
+bool HighestLevelCPUScheduler::Greater::operator()(const Entry& a,
+                                                   const Entry& b) const {
+    if (a.hop_level != b.hop_level) {
+        return a.hop_level < b.hop_level;  // Larger hop_level first.
+    }
+    return task_tie_break_less(b.task, a.task);
+}
 
 void HighestLevelCPUScheduler::reset() {
     tables_.clear();
-    ready_.clear();
+    heap_ = {};
 }
 
 void HighestLevelCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -156,18 +215,21 @@ void HighestLevelCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
     tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
-void HighestLevelCPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
-bool HighestLevelCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+void HighestLevelCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    const std::uint32_t lvl = tables_.at(task.job_id).tasks.at(task.task_id).hop_level;
+    heap_.push(Entry{lvl, task});
+}
 
-std::optional<ReadyTaskRef> HighestLevelCPUScheduler::select_next_task(TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-        const auto la = tables_.at(a.job_id).tasks.at(a.task_id).hop_level;
-        const auto lb = tables_.at(b.job_id).tasks.at(b.task_id).hop_level;
-        if (la != lb) {
-            return la > lb;
-        }
-        return task_tie_break_less(a, b);
-    });
+bool HighestLevelCPUScheduler::has_ready_tasks() const { return !heap_.empty(); }
+
+std::optional<ReadyTaskRef> HighestLevelCPUScheduler::select_next_task(
+    TimeUs /*now_us*/) {
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyTaskRef next = heap_.top().task;
+    heap_.pop();
+    return next;
 }
 
 bool HighestLevelCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
@@ -177,12 +239,19 @@ bool HighestLevelCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
 }
 
 // ============================================================================
-// B5: StaticCAECPUScheduler / StaticCAENetworkScheduler
+// B5: StaticCAECPUScheduler / StaticCAENetworkScheduler (O(log N) heap)
 // ============================================================================
+
+bool StaticCAECPUScheduler::Greater::operator()(const Entry& a, const Entry& b) const {
+    if (a.lst != b.lst) {
+        return a.lst > b.lst;  // Smaller LST first.
+    }
+    return task_tie_break_less(b.task, a.task);
+}
 
 void StaticCAECPUScheduler::reset() {
     tables_.clear();
-    ready_.clear();
+    heap_ = {};
 }
 
 void StaticCAECPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -190,18 +259,20 @@ void StaticCAECPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
     tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
 }
 
-void StaticCAECPUScheduler::on_task_ready(const ReadyTaskRef& task) { ready_.push_back(task); }
-bool StaticCAECPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+void StaticCAECPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    const TimeUs lst = tables_.at(task.job_id).tasks.at(task.task_id).lst_us;
+    heap_.push(Entry{lst, task});
+}
+
+bool StaticCAECPUScheduler::has_ready_tasks() const { return !heap_.empty(); }
 
 std::optional<ReadyTaskRef> StaticCAECPUScheduler::select_next_task(TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-        const TimeUs la = tables_.at(a.job_id).tasks.at(a.task_id).lst_us;
-        const TimeUs lb = tables_.at(b.job_id).tasks.at(b.task_id).lst_us;
-        if (la != lb) {
-            return la < lb;
-        }
-        return task_tie_break_less(a, b);
-    });
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyTaskRef next = heap_.top().task;
+    heap_.pop();
+    return next;
 }
 
 bool StaticCAECPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
@@ -210,9 +281,18 @@ bool StaticCAECPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
            tables_.at(running.job_id).tasks.at(running.task_id).lst_us;
 }
 
+bool StaticCAENetworkScheduler::Greater::operator()(const Entry& a,
+                                                    const Entry& b) const {
+    if (a.lms != b.lms) {
+        return a.lms > b.lms;  // Smaller LMS first.
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
+
 void StaticCAENetworkScheduler::reset() {
     tables_.clear();
-    ready_.clear();
+    heap_ = {};
+    active_.clear();
 }
 
 void StaticCAENetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -221,24 +301,26 @@ void StaticCAENetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
 }
 
 void StaticCAENetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
-    ready_.push_back(msg);
+    const TimeUs lms =
+        tables_.at(msg.job_id).edges.at({msg.src_task_id, msg.dst_task_id}).lms_us;
+    active_[msg_key(msg)] = msg;
+    heap_.push(Entry{lms, msg});
 }
 
-bool StaticCAENetworkScheduler::has_ready_messages() const { return !ready_.empty(); }
-std::vector<ReadyMessageRef> StaticCAENetworkScheduler::pending_messages() const { return ready_; }
+bool StaticCAENetworkScheduler::has_ready_messages() const { return !active_.empty(); }
+std::vector<ReadyMessageRef> StaticCAENetworkScheduler::pending_messages() const {
+    return active_to_vec(active_);
+}
 
 std::optional<ReadyMessageRef> StaticCAENetworkScheduler::select_next_message(
     TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyMessageRef& a, const ReadyMessageRef& b) {
-        const TimeUs la =
-            tables_.at(a.job_id).edges.at({a.src_task_id, a.dst_task_id}).lms_us;
-        const TimeUs lb =
-            tables_.at(b.job_id).edges.at({b.src_task_id, b.dst_task_id}).lms_us;
-        if (la != lb) {
-            return la < lb;
-        }
-        return msg_tie_break_less(a, b);
-    });
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyMessageRef next = heap_.top().msg;
+    heap_.pop();
+    active_.erase(msg_key(next));
+    return next;
 }
 
 // ============================================================================
@@ -247,11 +329,13 @@ std::optional<ReadyMessageRef> StaticCAENetworkScheduler::select_next_message(
 
 void BranchAdaptiveSharedState::reset() {
     tables_.clear();
+    versions_.clear();
 }
 
 void BranchAdaptiveSharedState::register_job(const DAG& dag, BitsPerSec bw,
                                              CommMode cm) {
     tables_[dag.job_id()] = compute_dag_urgency(dag, bw, {}, {}, cm);
+    versions_[dag.job_id()] = 0;
 }
 
 void BranchAdaptiveSharedState::update_on_branch(
@@ -260,10 +344,24 @@ void BranchAdaptiveSharedState::update_on_branch(
     const std::set<TaskId>& pruned_tasks,
     CommMode cm) {
     tables_[job_id] = compute_dag_urgency(dag, bw, pruned_edges, pruned_tasks, cm);
+    ++versions_[job_id];
 }
 
 const DAGUrgencyTable& BranchAdaptiveSharedState::table(JobId job_id) const {
     return tables_.at(job_id);
+}
+
+std::uint64_t BranchAdaptiveSharedState::version(JobId job_id) const {
+    const auto it = versions_.find(job_id);
+    return (it == versions_.end()) ? 0 : it->second;
+}
+
+bool BranchAdaptiveCPUScheduler::HeapGreater::operator()(const HeapEntry& a,
+                                                         const HeapEntry& b) const {
+    if (a.lst != b.lst) {
+        return a.lst > b.lst;  // Smaller LST first.
+    }
+    return task_tie_break_less(b.task, a.task);
 }
 
 BranchAdaptiveCPUScheduler::BranchAdaptiveCPUScheduler(double alpha,
@@ -282,7 +380,10 @@ void BranchAdaptiveCPUScheduler::reset() {
         state_->reset();
     }
     backlog_ = NetworkBacklogView{};
-    ready_.clear();
+    heap_ = {};
+    local_versions_.clear();
+    active_tasks_.clear();
+    ready_backlog_.clear();
 }
 
 void BranchAdaptiveCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -296,6 +397,19 @@ void BranchAdaptiveCPUScheduler::on_branch_resolved(
     const std::set<TaskId>& pruned_tasks,
     CommMode cm) {
     state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+    if (alpha_ == 0.0) {
+        const std::uint64_t ver = ++local_versions_[job_id];
+        const DAGUrgencyTable& tbl = state_->table(job_id);
+        for (const auto& kv : active_tasks_) {
+            if (kv.first.first != job_id) {
+                continue;
+            }
+            const auto tit = tbl.tasks.find(kv.first.second);
+            if (tit != tbl.tasks.end()) {
+                heap_.push(HeapEntry{tit->second.lst_us, ver, kv.second});
+            }
+        }
+    }
 }
 
 void BranchAdaptiveCPUScheduler::on_network_state_update(const NetworkBacklogView& view) {
@@ -304,6 +418,20 @@ void BranchAdaptiveCPUScheduler::on_network_state_update(const NetworkBacklogVie
 
 const DAGUrgencyTable& BranchAdaptiveCPUScheduler::table_for(JobId job_id) const {
     return state_->table(job_id);
+}
+
+void BranchAdaptiveCPUScheduler::discard_stale_top() {
+    while (!heap_.empty()) {
+        const HeapEntry& top = heap_.top();
+        const auto key = std::make_pair(top.task.job_id, top.task.task_id);
+        const auto vit = local_versions_.find(top.task.job_id);
+        const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+        if (active_tasks_.find(key) == active_tasks_.end() || top.version != cur_ver) {
+            heap_.pop();
+        } else {
+            break;
+        }
+    }
 }
 
 TimeUs BranchAdaptiveCPUScheduler::estimated_backlog_us(TaskId task_id,
@@ -335,24 +463,34 @@ double BranchAdaptiveCPUScheduler::dispatch_key(const ReadyTaskRef& ref) const {
 }
 
 void BranchAdaptiveCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
-    ready_.push_back(task);
+    if (alpha_ == 0.0) {
+        const TimeUs lst = table_for(task.job_id).tasks.at(task.task_id).lst_us;
+        const auto vit = local_versions_.find(task.job_id);
+        const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+        active_tasks_[std::make_pair(task.job_id, task.task_id)] = task;
+        heap_.push(HeapEntry{lst, cur_ver, task});
+    } else {
+        ready_backlog_.push_back(task);
+    }
 }
 
-bool BranchAdaptiveCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+bool BranchAdaptiveCPUScheduler::has_ready_tasks() const {
+    return (alpha_ == 0.0) ? !active_tasks_.empty() : !ready_backlog_.empty();
+}
 
-std::optional<ReadyTaskRef> BranchAdaptiveCPUScheduler::select_next_task(TimeUs /*now_us*/) {
+std::optional<ReadyTaskRef> BranchAdaptiveCPUScheduler::select_next_task(
+    TimeUs /*now_us*/) {
     if (alpha_ == 0.0) {
-        // Exact integer comparison for P1-Core (zero floating-point rounding).
-        return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-            const TimeUs la = table_for(a.job_id).tasks.at(a.task_id).lst_us;
-            const TimeUs lb = table_for(b.job_id).tasks.at(b.task_id).lst_us;
-            if (la != lb) {
-                return la < lb;
-            }
-            return task_tie_break_less(a, b);
-        });
+        discard_stale_top();
+        if (heap_.empty()) {
+            return std::nullopt;
+        }
+        const ReadyTaskRef next = heap_.top().task;
+        heap_.pop();
+        active_tasks_.erase(std::make_pair(next.job_id, next.task_id));
+        return next;
     }
-    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
+    return pop_best(ready_backlog_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
         const double ka = dispatch_key(a);
         const double kb = dispatch_key(b);
         if (ka != kb) {
@@ -371,6 +509,14 @@ bool BranchAdaptiveCPUScheduler::is_higher_priority(const ReadyTaskRef& candidat
     return dispatch_key(candidate) < dispatch_key(running);
 }
 
+bool BranchAdaptiveNetworkScheduler::HeapGreater::operator()(const HeapEntry& a,
+                                                             const HeapEntry& b) const {
+    if (a.lms != b.lms) {
+        return a.lms > b.lms;  // Smaller LMS first.
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
+
 BranchAdaptiveNetworkScheduler::BranchAdaptiveNetworkScheduler(
     BranchAdaptiveSharedState* shared)
     : state_(shared ? shared : &owned_state_) {}
@@ -381,7 +527,9 @@ void BranchAdaptiveNetworkScheduler::reset() {
     } else {
         state_->reset();
     }
-    ready_.clear();
+    heap_ = {};
+    local_versions_.clear();
+    active_.clear();
 }
 
 void BranchAdaptiveNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -395,34 +543,225 @@ void BranchAdaptiveNetworkScheduler::on_branch_resolved(
     const std::set<TaskId>& pruned_tasks,
     CommMode cm) {
     state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+    const std::uint64_t ver = ++local_versions_[job_id];
+    const DAGUrgencyTable& tbl = state_->table(job_id);
+    for (const auto& kv : active_) {
+        const ReadyMessageRef& m = kv.second;
+        if (m.job_id != job_id) {
+            continue;
+        }
+        const auto eit = tbl.edges.find({m.src_task_id, m.dst_task_id});
+        if (eit != tbl.edges.end()) {
+            heap_.push(HeapEntry{eit->second.lms_us, ver, m});
+        }
+    }
 }
 
 const DAGUrgencyTable& BranchAdaptiveNetworkScheduler::table_for(JobId job_id) const {
     return state_->table(job_id);
 }
 
-void BranchAdaptiveNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
-    ready_.push_back(msg);
+void BranchAdaptiveNetworkScheduler::discard_stale_top() {
+    while (!heap_.empty()) {
+        const HeapEntry& top = heap_.top();
+        const auto vit = local_versions_.find(top.msg.job_id);
+        const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+        if (active_.find(msg_key(top.msg)) == active_.end() || top.version != cur_ver) {
+            heap_.pop();
+        } else {
+            break;
+        }
+    }
 }
 
-bool BranchAdaptiveNetworkScheduler::has_ready_messages() const { return !ready_.empty(); }
+void BranchAdaptiveNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
+    const TimeUs lms =
+        table_for(msg.job_id).edges.at({msg.src_task_id, msg.dst_task_id}).lms_us;
+    const auto vit = local_versions_.find(msg.job_id);
+    const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+    active_[msg_key(msg)] = msg;
+    heap_.push(HeapEntry{lms, cur_ver, msg});
+}
+
+bool BranchAdaptiveNetworkScheduler::has_ready_messages() const {
+    return !active_.empty();
+}
 
 std::vector<ReadyMessageRef> BranchAdaptiveNetworkScheduler::pending_messages() const {
-    return ready_;
+    return active_to_vec(active_);
 }
 
 std::optional<ReadyMessageRef> BranchAdaptiveNetworkScheduler::select_next_message(
     TimeUs /*now_us*/) {
-    return pop_best(ready_, [this](const ReadyMessageRef& a, const ReadyMessageRef& b) {
-        const TimeUs la =
-            table_for(a.job_id).edges.at({a.src_task_id, a.dst_task_id}).lms_us;
-        const TimeUs lb =
-            table_for(b.job_id).edges.at({b.src_task_id, b.dst_task_id}).lms_us;
+    discard_stale_top();
+    if (heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyMessageRef next = heap_.top().msg;
+    heap_.pop();
+    active_.erase(msg_key(next));
+    return next;
+}
+
+// ============================================================================
+// P2-Hybrid: Congestion-Adaptive Hybrid Co-Scheduler
+// ============================================================================
+
+HybridCongestionCPUScheduler::HybridCongestionCPUScheduler(
+    std::size_t congestion_threshold,
+    BranchAdaptiveSharedState* shared)
+    : threshold_(congestion_threshold),
+      state_(shared ? shared : &owned_state_) {}
+
+void HybridCongestionCPUScheduler::reset() {
+    if (state_ == &owned_state_) {
+        owned_state_.reset();
+    } else {
+        state_->reset();
+    }
+    queued_net_count_ = 0;
+    ready_.clear();
+}
+
+void HybridCongestionCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                     CommMode cm) {
+    state_->register_job(dag, bw, cm);
+}
+
+void HybridCongestionCPUScheduler::on_branch_resolved(
+    JobId job_id, const DAG& dag, BitsPerSec bw,
+    const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+}
+
+void HybridCongestionCPUScheduler::on_network_state_update(
+    const NetworkBacklogView& view) {
+    queued_net_count_ = view.queued_messages.size();
+}
+
+const DAGUrgencyTable& HybridCongestionCPUScheduler::table_for(JobId job_id) const {
+    return state_->table(job_id);
+}
+
+void HybridCongestionCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    ready_.push_back(task);
+}
+
+bool HybridCongestionCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+
+std::optional<ReadyTaskRef> HybridCongestionCPUScheduler::select_next_task(
+    TimeUs /*now_us*/) {
+    if (is_congested()) {
+        return pop_best(ready_, [](const ReadyTaskRef& a, const ReadyTaskRef& b) {
+            if (a.job_deadline_us != b.job_deadline_us) {
+                return a.job_deadline_us < b.job_deadline_us;
+            }
+            return task_tie_break_less(a, b);
+        });
+    }
+    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
+        const TimeUs la = table_for(a.job_id).tasks.at(a.task_id).lst_us;
+        const TimeUs lb = table_for(b.job_id).tasks.at(b.task_id).lst_us;
         if (la != lb) {
             return la < lb;
         }
-        return msg_tie_break_less(a, b);
+        return task_tie_break_less(a, b);
     });
+}
+
+bool HybridCongestionCPUScheduler::is_higher_priority(
+    const ReadyTaskRef& candidate,
+    const ReadyTaskRef& running) const {
+    if (is_congested()) {
+        return candidate.job_deadline_us < running.job_deadline_us;
+    }
+    return table_for(candidate.job_id).tasks.at(candidate.task_id).lst_us <
+           table_for(running.job_id).tasks.at(running.task_id).lst_us;
+}
+
+HybridCongestionNetworkScheduler::HybridCongestionNetworkScheduler(
+    std::size_t congestion_threshold,
+    BranchAdaptiveSharedState* shared)
+    : threshold_(congestion_threshold),
+      state_(shared ? shared : &owned_state_) {}
+
+void HybridCongestionNetworkScheduler::reset() {
+    if (state_ == &owned_state_) {
+        owned_state_.reset();
+    } else {
+        state_->reset();
+    }
+    active_.clear();
+}
+
+void HybridCongestionNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                         CommMode cm) {
+    state_->register_job(dag, bw, cm);
+}
+
+void HybridCongestionNetworkScheduler::on_branch_resolved(
+    JobId job_id, const DAG& dag, BitsPerSec bw,
+    const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+}
+
+const DAGUrgencyTable& HybridCongestionNetworkScheduler::table_for(JobId job_id) const {
+    return state_->table(job_id);
+}
+
+void HybridCongestionNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
+    active_[msg_key(msg)] = msg;
+}
+
+bool HybridCongestionNetworkScheduler::has_ready_messages() const {
+    return !active_.empty();
+}
+
+std::vector<ReadyMessageRef> HybridCongestionNetworkScheduler::pending_messages() const {
+    return active_to_vec(active_);
+}
+
+std::optional<ReadyMessageRef> HybridCongestionNetworkScheduler::select_next_message(
+    TimeUs /*now_us*/) {
+    if (active_.empty()) {
+        return std::nullopt;
+    }
+    auto best_it = active_.begin();
+    const bool congested = is_congested();
+    for (auto it = std::next(active_.begin()); it != active_.end(); ++it) {
+        bool better = false;
+        if (congested) {
+            if (it->second.job_deadline_us != best_it->second.job_deadline_us) {
+                better = it->second.job_deadline_us < best_it->second.job_deadline_us;
+            } else {
+                better = msg_tie_break_less(it->second, best_it->second);
+            }
+        } else {
+            const TimeUs la =
+                table_for(it->second.job_id)
+                    .edges.at({it->second.src_task_id, it->second.dst_task_id})
+                    .lms_us;
+            const TimeUs lb =
+                table_for(best_it->second.job_id)
+                    .edges.at({best_it->second.src_task_id, best_it->second.dst_task_id})
+                    .lms_us;
+            if (la != lb) {
+                better = la < lb;
+            } else {
+                better = msg_tie_break_less(it->second, best_it->second);
+            }
+        }
+        if (better) {
+            best_it = it;
+        }
+    }
+    ReadyMessageRef chosen = best_it->second;
+    active_.erase(best_it);
+    return chosen;
 }
 
 }  // namespace sim
