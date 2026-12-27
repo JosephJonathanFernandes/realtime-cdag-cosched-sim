@@ -24,6 +24,7 @@ struct Event {
     CoreId core_id = 0;       // For TaskComplete events.
     ChannelId channel_id = 0; // For MsgChannelFree / MsgDelivered events.
     std::uint64_t seq_id = 0;
+    std::uint64_t generation = 0;  // Lazy cancellation token for preempted tasks.
 };
 
 struct EventGreater {

@@ -36,6 +36,11 @@ public:
     // invalid core, idle core, mismatched job/task ownership, or wrong timestamp.
     void release(CoreId core_id, JobId job_id, TaskId task_id, TimeUs now_us);
 
+    // Preempts the task currently running on core_id at now_us (must satisfy
+    // start_us < now_us < end_us), truncating its recorded ExecutionInterval in
+    // history_ to [start_us, now_us) and freeing the core immediately.
+    void preempt(CoreId core_id, JobId job_id, TaskId task_id, TimeUs now_us);
+
     void reset();
 
     const std::vector<ExecutionInterval>& history() const { return history_; }
@@ -50,6 +55,7 @@ private:
         TaskId task_id = 0;
         TimeUs start_us = 0;
         TimeUs end_us = 0;
+        std::size_t history_index = 0;
     };
 
     std::vector<ActiveSlot> core_busy_;

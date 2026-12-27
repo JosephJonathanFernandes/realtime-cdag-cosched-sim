@@ -51,7 +51,8 @@ void CPUResourceManager::assign(CoreId core_id, JobId job_id, TaskId task_id,
             "Overlapping execution interval on core " + std::to_string(core_id));
     }
 
-    core_busy_[core_id] = ActiveSlot{true, job_id, task_id, start_us, end_us};
+    const std::size_t hist_idx = history_.size();
+    core_busy_[core_id] = ActiveSlot{true, job_id, task_id, start_us, end_us, hist_idx};
     core_last_end_[core_id] = end_us;
     history_.push_back(ExecutionInterval{core_id, job_id, task_id, start_us, end_us});
 }
@@ -77,6 +78,29 @@ void CPUResourceManager::release(CoreId core_id, JobId job_id, TaskId task_id,
             std::to_string(now_us) + " instead of scheduled end " +
             std::to_string(slot.end_us));
     }
+    core_busy_[core_id] = ActiveSlot{};
+}
+
+void CPUResourceManager::preempt(CoreId core_id, JobId job_id, TaskId task_id,
+                                 TimeUs now_us) {
+    if (core_id >= core_busy_.size()) {
+        throw std::invalid_argument("Invalid core_id: " + std::to_string(core_id));
+    }
+    const ActiveSlot& slot = core_busy_[core_id];
+    if (!slot.busy) {
+        throw std::logic_error("Cannot preempt idle core " + std::to_string(core_id));
+    }
+    if (slot.job_id != job_id || slot.task_id != task_id) {
+        throw std::logic_error(
+            "Core " + std::to_string(core_id) + " preemption ownership mismatch.");
+    }
+    if (now_us <= slot.start_us || now_us >= slot.end_us) {
+        throw std::logic_error(
+            "Preemption timestamp " + std::to_string(now_us) +
+            " must satisfy start_us < now_us < end_us.");
+    }
+    history_[slot.history_index].end_us = now_us;
+    core_last_end_[core_id] = now_us;
     core_busy_[core_id] = ActiveSlot{};
 }
 

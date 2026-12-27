@@ -147,6 +147,9 @@ SimulationResult SimulationEngine::run() {
     }
 
     std::map<std::pair<JobId, TaskId>, std::size_t> remaining_deps;
+    std::map<std::pair<JobId, TaskId>, TimeUs> remaining_exec_us;
+    std::map<std::pair<JobId, TaskId>, std::uint64_t> task_generation;
+    std::vector<std::optional<ReadyTaskRef>> running_on_core(num_cores_);
     std::map<JobId, std::size_t> remaining_job_tasks;
     std::map<MessageKey, EdgeStatus> edge_status;
     std::map<JobId, std::vector<Edge>> deferred_edges;
@@ -157,6 +160,7 @@ SimulationResult SimulationEngine::run() {
     std::size_t cpu_decisions = 0;
     std::size_t net_decisions = 0;
     std::size_t branch_recomputes = 0;
+    std::size_t cpu_preemptions = 0;
 
     // Initialize task/job/message records, dependency counts, and JobRelease events.
     for (const auto& kv : dags_) {
@@ -187,6 +191,8 @@ SimulationResult SimulationEngine::run() {
                 job_id, t.id, 0, 0, 0, 0, TaskState::Pending
             };
             remaining_deps[key] = dag.in_degree(t.id);
+            remaining_exec_us[key] = t.exec_time_us;
+            task_generation[key] = 0;
         }
         for (const Edge& e : dag.edges()) {
             const MessageKey mkey{job_id, e.src, e.dst};
@@ -198,7 +204,7 @@ SimulationResult SimulationEngine::run() {
                 };
             }
         }
-        eq.push(Event{dag.release_time_us(), EventType::JobRelease, job_id, 0, 0, 0, 0, 0});
+        eq.push(Event{dag.release_time_us(), EventType::JobRelease, job_id, 0, 0, 0, 0, 0, 0});
     }
 
     auto finalize_job_if_done = [&](JobId job_id) {
@@ -323,7 +329,7 @@ SimulationResult SimulationEngine::run() {
                 mrec.ser_end_us = now_us;
                 mrec.queue_wait_us = 0;
                 eq.push(Event{now_us, EventType::MsgDelivered, job_id,
-                              e.src, e.dst, 0, 0, 0});
+                              e.src, e.dst, 0, 0, 0, 0});
             } else if (e.message_size_bits == 0) {
                 // Zero-size message: zero serialization occupancy, bypasses channel.
                 // If L == 0, delivered at now_us and drained in the same Phase 1 loop.
@@ -338,7 +344,7 @@ SimulationResult SimulationEngine::run() {
                         ", edge " + std::to_string(e.src) + "->" +
                         std::to_string(e.dst));
                 eq.push(Event{deliver_at, EventType::MsgDelivered, job_id,
-                              e.src, e.dst, 0, 0, 0});
+                              e.src, e.dst, 0, 0, 0, 0});
             } else {
                 const TimeUs job_deadline =
                     result.job_records.at(job_id).absolute_deadline_us;
@@ -365,6 +371,10 @@ SimulationResult SimulationEngine::run() {
         // Phase 1: Drain all events at now_us.
         while (!eq.empty() && eq.top().timestamp_us == now_us) {
             const Event ev = eq.pop();
+            if (ev.type == EventType::TaskComplete &&
+                ev.generation != task_generation.at({ev.job_id, ev.task_id})) {
+                continue;  // Ignore lazily cancelled completion from a preempted slice.
+            }
             result.processed_events.push_back(ev);
             ++drained;
 
@@ -386,7 +396,9 @@ SimulationResult SimulationEngine::run() {
                 }
             } else if (ev.type == EventType::TaskComplete) {
                 cpu.release(ev.core_id, ev.job_id, ev.task_id, now_us);
+                running_on_core[ev.core_id] = std::nullopt;
                 const auto key = std::make_pair(ev.job_id, ev.task_id);
+                remaining_exec_us[key] = 0;
                 TaskRecord& rec = result.task_records.at(key);
                 if (rec.state != TaskState::Running) {
                     throw std::logic_error("Completing task that is not Running.");
@@ -627,30 +639,108 @@ SimulationResult SimulationEngine::run() {
                 }
                 core_id = *maybe_core;
             }
+            const auto key = std::make_pair(ref.job_id, ref.task_id);
+            const TimeUs exec_time = remaining_exec_us.at(key);
             ++cpu_decisions;
-            const TimeUs exec_time = task.exec_time_us;
             const TimeUs finish_us = checked_add_time(
                 now_us, exec_time,
                 "finish time for job " + std::to_string(ref.job_id) + ", task " +
                     std::to_string(ref.task_id));
 
-            const auto key = std::make_pair(ref.job_id, ref.task_id);
             TaskRecord& rec = result.task_records.at(key);
             if (rec.state != TaskState::Ready) {
                 throw std::logic_error("Selected task is not in Ready state.");
             }
 
             cpu.assign(core_id, ref.job_id, ref.task_id, now_us, finish_us);
+            running_on_core[core_id] = ref;
             rec.state = TaskState::Running;
             rec.start_us = now_us;
             rec.core_id = core_id;
 
             eq.push(Event{finish_us, EventType::TaskComplete, ref.job_id, ref.task_id,
-                          0, core_id, 0, 0});
+                          0, core_id, 0, 0, task_generation.at(key)});
             snapshot.dispatched_tasks.emplace_back(ref.job_id, ref.task_id);
         }
         for (const ReadyTaskRef& def : deferred_pinned) {
             scheduler_.on_task_ready(def);
+        }
+
+        // Preemptive CPU replacement pass (only when all eligible cores are busy).
+        if (exec_mode_ == ExecMode::Preemptive) {
+            std::vector<ReadyTaskRef> unpreemptable;
+            while (scheduler_.has_ready_tasks()) {
+                const auto maybe_cand = scheduler_.select_next_task(now_us);
+                if (!maybe_cand.has_value()) {
+                    break;
+                }
+                const ReadyTaskRef cand = *maybe_cand;
+                const Task& cand_task = dags_.at(cand.job_id).task(cand.task_id);
+
+                std::optional<CoreId> victim_core;
+                for (CoreId c = 0; c < num_cores_; ++c) {
+                    if (cand_task.pinned_core.has_value() && c != *cand_task.pinned_core) {
+                        continue;
+                    }
+                    if (!running_on_core[c].has_value()) {
+                        continue;
+                    }
+                    const ReadyTaskRef& vref = *running_on_core[c];
+                    const TaskRecord& vrec = result.task_records.at({vref.job_id, vref.task_id});
+                    if (now_us <= vrec.start_us) {
+                        continue;
+                    }
+                    if (!scheduler_.is_higher_priority(cand, vref)) {
+                        continue;
+                    }
+                    if (!victim_core.has_value() ||
+                        scheduler_.is_higher_priority(*running_on_core[*victim_core], vref)) {
+                        victim_core = c;
+                    }
+                }
+
+                if (!victim_core.has_value()) {
+                    unpreemptable.push_back(cand);
+                    if (!cand_task.pinned_core.has_value()) {
+                        break;
+                    }
+                    continue;
+                }
+
+                const CoreId vc = *victim_core;
+                const ReadyTaskRef vref = *running_on_core[vc];
+                const auto vkey = std::make_pair(vref.job_id, vref.task_id);
+                TaskRecord& vrec = result.task_records.at(vkey);
+                const TimeUs elapsed = now_us - vrec.start_us;
+
+                cpu.preempt(vc, vref.job_id, vref.task_id, now_us);
+                running_on_core[vc] = std::nullopt;
+                remaining_exec_us[vkey] -= elapsed;
+                ++task_generation[vkey];
+                vrec.state = TaskState::Ready;
+                scheduler_.on_task_ready(vref);
+                ++cpu_preemptions;
+
+                const auto ckey = std::make_pair(cand.job_id, cand.task_id);
+                const TimeUs c_rem = remaining_exec_us.at(ckey);
+                const TimeUs c_finish = checked_add_time(
+                    now_us, c_rem,
+                    "preempt finish time for job " + std::to_string(cand.job_id) +
+                        ", task " + std::to_string(cand.task_id));
+                TaskRecord& crec = result.task_records.at(ckey);
+                cpu.assign(vc, cand.job_id, cand.task_id, now_us, c_finish);
+                running_on_core[vc] = cand;
+                crec.state = TaskState::Running;
+                crec.start_us = now_us;
+                crec.core_id = vc;
+                ++cpu_decisions;
+                eq.push(Event{c_finish, EventType::TaskComplete, cand.job_id, cand.task_id,
+                              0, vc, 0, 0, task_generation.at(ckey)});
+                snapshot.dispatched_tasks.emplace_back(cand.job_id, cand.task_id);
+            }
+            for (const ReadyTaskRef& u : unpreemptable) {
+                scheduler_.on_task_ready(u);
+            }
         }
 
         if (network_enabled_) {
@@ -692,9 +782,9 @@ SimulationResult SimulationEngine::run() {
                 mrec.channel_id = ch_id;
 
                 eq.push(Event{ser_end, EventType::MsgChannelFree, mref.job_id,
-                              mref.src_task_id, mref.dst_task_id, 0, ch_id, 0});
+                              mref.src_task_id, mref.dst_task_id, 0, ch_id, 0, 0});
                 eq.push(Event{delivery, EventType::MsgDelivered, mref.job_id,
-                              mref.src_task_id, mref.dst_task_id, 0, ch_id, 0});
+                              mref.src_task_id, mref.dst_task_id, 0, ch_id, 0, 0});
                 snapshot.dispatched_messages.push_back(mkey);
             }
         }
@@ -786,6 +876,7 @@ SimulationResult SimulationEngine::run() {
     metrics.cpu_schedule_decisions = cpu_decisions;
     metrics.net_schedule_decisions = net_decisions;
     metrics.branch_recomputes = branch_recomputes;
+    metrics.cpu_preemptions = cpu_preemptions;
     result.metrics = metrics;
 
     return result;

@@ -23,4 +23,9 @@ std::optional<ReadyTaskRef> GlobalEDFScheduler::select_next_task(TimeUs /*now_us
     return next;
 }
 
+bool GlobalEDFScheduler::is_higher_priority(const ReadyTaskRef& candidate,
+                                            const ReadyTaskRef& running) const {
+    return candidate.job_deadline_us < running.job_deadline_us;
+}
+
 }  // namespace sim

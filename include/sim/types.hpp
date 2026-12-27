@@ -71,6 +71,11 @@ enum class CommMode : std::uint8_t {
     LocalityAware = 1
 };
 
+enum class ExecMode : std::uint8_t {
+    NonPreemptive = 0,
+    Preemptive = 1
+};
+
 struct Task {
     TaskId id = 0;
     TimeUs exec_time_us = 0;

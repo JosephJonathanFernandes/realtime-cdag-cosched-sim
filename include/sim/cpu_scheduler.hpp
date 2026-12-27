@@ -51,6 +51,11 @@ public:
     virtual void on_task_ready(const ReadyTaskRef& task) = 0;
     virtual bool has_ready_tasks() const = 0;
     virtual std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) = 0;
+    // Returns true iff `candidate` strictly outranks `running` (used in ExecMode::Preemptive).
+    virtual bool is_higher_priority(const ReadyTaskRef& /*candidate*/,
+                                    const ReadyTaskRef& /*running*/) const {
+        return false;
+    }
 };
 
 class FIFOScheduler : public ICPUScheduler {

@@ -23,6 +23,8 @@ public:
     void on_task_ready(const ReadyTaskRef& task) override;
     bool has_ready_tasks() const override;
     std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) override;
+    bool is_higher_priority(const ReadyTaskRef& candidate,
+                            const ReadyTaskRef& running) const override;
 
 private:
     struct ReadyTaskGreater {

@@ -102,6 +102,12 @@ std::optional<ReadyTaskRef> CriticalPathCPUScheduler::select_next_task(TimeUs /*
     });
 }
 
+bool CriticalPathCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
+                                                  const ReadyTaskRef& running) const {
+    return tables_.at(candidate.job_id).tasks.at(candidate.task_id).w_rem_us >
+           tables_.at(running.job_id).tasks.at(running.task_id).w_rem_us;
+}
+
 void CriticalPathNetworkScheduler::reset() {
     tables_.clear();
     ready_.clear();
@@ -164,6 +170,12 @@ std::optional<ReadyTaskRef> HighestLevelCPUScheduler::select_next_task(TimeUs /*
     });
 }
 
+bool HighestLevelCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
+                                                  const ReadyTaskRef& running) const {
+    return tables_.at(candidate.job_id).tasks.at(candidate.task_id).hop_level >
+           tables_.at(running.job_id).tasks.at(running.task_id).hop_level;
+}
+
 // ============================================================================
 // B5: StaticCAECPUScheduler / StaticCAENetworkScheduler
 // ============================================================================
@@ -190,6 +202,12 @@ std::optional<ReadyTaskRef> StaticCAECPUScheduler::select_next_task(TimeUs /*now
         }
         return task_tie_break_less(a, b);
     });
+}
+
+bool StaticCAECPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
+                                               const ReadyTaskRef& running) const {
+    return tables_.at(candidate.job_id).tasks.at(candidate.task_id).lst_us <
+           tables_.at(running.job_id).tasks.at(running.task_id).lst_us;
 }
 
 void StaticCAENetworkScheduler::reset() {
@@ -342,6 +360,15 @@ std::optional<ReadyTaskRef> BranchAdaptiveCPUScheduler::select_next_task(TimeUs 
         }
         return task_tie_break_less(a, b);
     });
+}
+
+bool BranchAdaptiveCPUScheduler::is_higher_priority(const ReadyTaskRef& candidate,
+                                                    const ReadyTaskRef& running) const {
+    if (alpha_ == 0.0) {
+        return table_for(candidate.job_id).tasks.at(candidate.task_id).lst_us <
+               table_for(running.job_id).tasks.at(running.task_id).lst_us;
+    }
+    return dispatch_key(candidate) < dispatch_key(running);
 }
 
 BranchAdaptiveNetworkScheduler::BranchAdaptiveNetworkScheduler(

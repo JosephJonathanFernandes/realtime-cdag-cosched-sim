@@ -114,6 +114,7 @@ struct SimulationMetrics {
     std::size_t cpu_schedule_decisions = 0;
     std::size_t net_schedule_decisions = 0;
     std::size_t branch_recomputes = 0;
+    std::size_t cpu_preemptions = 0;
 };
 
 struct SimulationResult {
@@ -150,6 +151,10 @@ public:
     void set_comm_mode(CommMode mode) { comm_mode_ = mode; }
     CommMode comm_mode() const { return comm_mode_; }
 
+    // Selects NonPreemptive (default) or Preemptive CPU execution.
+    void set_exec_mode(ExecMode mode) { exec_mode_ = mode; }
+    ExecMode exec_mode() const { return exec_mode_; }
+
     // Validates and registers an unconditional DAG job. Throws std::invalid_argument
     // if DAG is invalid, contains branch nodes (use the 2-arg overload), job_id is
     // already registered, or CPU-only mode receives a DAG with network cost.
@@ -169,6 +174,7 @@ private:
     std::uint32_t num_channels_ = 0;
     INetworkScheduler* net_scheduler_ = nullptr;
     CommMode comm_mode_ = CommMode::AlwaysNetwork;
+    ExecMode exec_mode_ = ExecMode::NonPreemptive;
     ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
 };
