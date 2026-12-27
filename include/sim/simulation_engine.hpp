@@ -115,6 +115,7 @@ struct SimulationMetrics {
     std::size_t net_schedule_decisions = 0;
     std::size_t branch_recomputes = 0;
     std::size_t cpu_preemptions = 0;
+    TimeUs total_context_switch_us = 0;
 };
 
 struct SimulationResult {
@@ -155,6 +156,10 @@ public:
     void set_exec_mode(ExecMode mode) { exec_mode_ = mode; }
     ExecMode exec_mode() const { return exec_mode_; }
 
+    // Configures context-switch overhead charged on each preemption (>= 0 us).
+    void set_context_switch_us(TimeUs overhead_us);
+    TimeUs context_switch_us() const { return context_switch_us_; }
+
     // Validates and registers an unconditional DAG job. Throws std::invalid_argument
     // if DAG is invalid, contains branch nodes (use the 2-arg overload), job_id is
     // already registered, or CPU-only mode receives a DAG with network cost.
@@ -175,6 +180,7 @@ private:
     INetworkScheduler* net_scheduler_ = nullptr;
     CommMode comm_mode_ = CommMode::AlwaysNetwork;
     ExecMode exec_mode_ = ExecMode::NonPreemptive;
+    TimeUs context_switch_us_ = 0;
     ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
 };

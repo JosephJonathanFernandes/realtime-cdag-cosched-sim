@@ -127,7 +127,7 @@ void DAG::add_task(TaskId id, TimeUs exec_time_us, GuardPredicate guard) {
         return;
     }
     const std::size_t idx = tasks_.size();
-    tasks_.push_back(Task{id, exec_time_us, false, 0, std::move(guard), std::nullopt});
+    tasks_.push_back(Task{id, exec_time_us, false, 0, std::move(guard), std::nullopt, std::nullopt});
     task_index_[id] = idx;
     adj_[id] = {};
     out_edges_[id] = {};
@@ -142,7 +142,7 @@ void DAG::add_branch_task(TaskId id, TimeUs exec_time_us, std::uint32_t num_bran
         return;
     }
     const std::size_t idx = tasks_.size();
-    tasks_.push_back(Task{id, exec_time_us, true, num_branches, std::move(guard), std::nullopt});
+    tasks_.push_back(Task{id, exec_time_us, true, num_branches, std::move(guard), std::nullopt, std::nullopt});
     task_index_[id] = idx;
     adj_[id] = {};
     out_edges_[id] = {};
@@ -219,6 +219,14 @@ ValidationResult DAG::validate() const {
             return ValidationResult::failure(
                 "Task " + std::to_string(t.id) +
                 " has non-positive execution time: " + std::to_string(t.exec_time_us));
+        }
+        if (t.actual_exec_time_us.has_value() &&
+            (*t.actual_exec_time_us <= 0 || *t.actual_exec_time_us > t.exec_time_us)) {
+            return ValidationResult::failure(
+                "Task " + std::to_string(t.id) +
+                " has invalid actual_exec_time_us=" +
+                std::to_string(*t.actual_exec_time_us) +
+                " (must be in [1, " + std::to_string(t.exec_time_us) + "]).");
         }
         if (t.is_branch_node && t.num_branches < 2) {
             return ValidationResult::failure(
@@ -472,6 +480,14 @@ void DAG::set_task_core(TaskId id, CoreId core_id) {
         throw std::out_of_range("Unknown task ID: " + std::to_string(id));
     }
     tasks_[it->second].pinned_core = core_id;
+}
+
+void DAG::set_task_actual_exec_time(TaskId id, TimeUs actual_us) {
+    const auto it = task_index_.find(id);
+    if (it == task_index_.end()) {
+        throw std::out_of_range("Unknown task ID: " + std::to_string(id));
+    }
+    tasks_[it->second].actual_exec_time_us = actual_us;
 }
 
 }  // namespace sim

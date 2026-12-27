@@ -83,6 +83,9 @@ struct Task {
     std::uint32_t num_branches = 0;
     GuardPredicate guard;
     std::optional<CoreId> pinned_core;
+    // Optional pre-sampled actual execution time (<= exec_time_us WCET).
+    // Schedulers and urgency analysis strictly observe exec_time_us only.
+    std::optional<TimeUs> actual_exec_time_us;
 };
 
 struct Edge {

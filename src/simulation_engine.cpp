@@ -64,6 +64,15 @@ SimulationEngine::SimulationEngine(std::uint32_t num_cores, ICPUScheduler& sched
     }
 }
 
+void SimulationEngine::set_context_switch_us(TimeUs overhead_us) {
+    if (overhead_us < 0) {
+        throw std::invalid_argument(
+            "Context-switch overhead must be non-negative (>= 0), got: " +
+            std::to_string(overhead_us));
+    }
+    context_switch_us_ = overhead_us;
+}
+
 void SimulationEngine::add_dag(const DAG& dag) {
     const ValidationResult vr = dag.validate();
     if (!vr.ok) {
@@ -150,6 +159,7 @@ SimulationResult SimulationEngine::run() {
     std::map<std::pair<JobId, TaskId>, TimeUs> remaining_exec_us;
     std::map<std::pair<JobId, TaskId>, std::uint64_t> task_generation;
     std::vector<std::optional<ReadyTaskRef>> running_on_core(num_cores_);
+    std::vector<TimeUs> work_start_on_core(num_cores_, 0);
     std::map<JobId, std::size_t> remaining_job_tasks;
     std::map<MessageKey, EdgeStatus> edge_status;
     std::map<JobId, std::vector<Edge>> deferred_edges;
@@ -161,6 +171,7 @@ SimulationResult SimulationEngine::run() {
     std::size_t net_decisions = 0;
     std::size_t branch_recomputes = 0;
     std::size_t cpu_preemptions = 0;
+    TimeUs total_ctx_switch = 0;
 
     // Initialize task/job/message records, dependency counts, and JobRelease events.
     for (const auto& kv : dags_) {
@@ -191,7 +202,7 @@ SimulationResult SimulationEngine::run() {
                 job_id, t.id, 0, 0, 0, 0, TaskState::Pending
             };
             remaining_deps[key] = dag.in_degree(t.id);
-            remaining_exec_us[key] = t.exec_time_us;
+            remaining_exec_us[key] = t.actual_exec_time_us.value_or(t.exec_time_us);
             task_generation[key] = 0;
         }
         for (const Edge& e : dag.edges()) {
@@ -654,6 +665,7 @@ SimulationResult SimulationEngine::run() {
 
             cpu.assign(core_id, ref.job_id, ref.task_id, now_us, finish_us);
             running_on_core[core_id] = ref;
+            work_start_on_core[core_id] = now_us;
             rec.state = TaskState::Running;
             rec.start_us = now_us;
             rec.core_id = core_id;
@@ -686,9 +698,8 @@ SimulationResult SimulationEngine::run() {
                         continue;
                     }
                     const ReadyTaskRef& vref = *running_on_core[c];
-                    const TaskRecord& vrec = result.task_records.at({vref.job_id, vref.task_id});
-                    if (now_us <= vrec.start_us) {
-                        continue;
+                    if (now_us <= work_start_on_core[c]) {
+                        continue;  // Still starting or inside context-switch window.
                     }
                     if (!scheduler_.is_higher_priority(cand, vref)) {
                         continue;
@@ -711,7 +722,7 @@ SimulationResult SimulationEngine::run() {
                 const ReadyTaskRef vref = *running_on_core[vc];
                 const auto vkey = std::make_pair(vref.job_id, vref.task_id);
                 TaskRecord& vrec = result.task_records.at(vkey);
-                const TimeUs elapsed = now_us - vrec.start_us;
+                const TimeUs elapsed = now_us - work_start_on_core[vc];
 
                 cpu.preempt(vc, vref.job_id, vref.task_id, now_us);
                 running_on_core[vc] = std::nullopt;
@@ -723,15 +734,22 @@ SimulationResult SimulationEngine::run() {
 
                 const auto ckey = std::make_pair(cand.job_id, cand.task_id);
                 const TimeUs c_rem = remaining_exec_us.at(ckey);
+                const TimeUs c_work_start = checked_add_time(
+                    now_us, context_switch_us_,
+                    "context-switch start for job " + std::to_string(cand.job_id) +
+                        ", task " + std::to_string(cand.task_id));
                 const TimeUs c_finish = checked_add_time(
-                    now_us, c_rem,
+                    c_work_start, c_rem,
                     "preempt finish time for job " + std::to_string(cand.job_id) +
                         ", task " + std::to_string(cand.task_id));
+                total_ctx_switch = checked_add_time(
+                    total_ctx_switch, context_switch_us_, "total context switch");
                 TaskRecord& crec = result.task_records.at(ckey);
                 cpu.assign(vc, cand.job_id, cand.task_id, now_us, c_finish);
                 running_on_core[vc] = cand;
+                work_start_on_core[vc] = c_work_start;
                 crec.state = TaskState::Running;
-                crec.start_us = now_us;
+                crec.start_us = c_work_start;
                 crec.core_id = vc;
                 ++cpu_decisions;
                 eq.push(Event{c_finish, EventType::TaskComplete, cand.job_id, cand.task_id,
@@ -877,6 +895,7 @@ SimulationResult SimulationEngine::run() {
     metrics.net_schedule_decisions = net_decisions;
     metrics.branch_recomputes = branch_recomputes;
     metrics.cpu_preemptions = cpu_preemptions;
+    metrics.total_context_switch_us = total_ctx_switch;
     result.metrics = metrics;
 
     return result;
