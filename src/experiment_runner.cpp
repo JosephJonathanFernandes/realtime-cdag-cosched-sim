@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,7 +29,26 @@ struct SweepPoint {
     ExecMode exec_mode = ExecMode::NonPreemptive;
     std::uint32_t num_channels = 1;
     bool apply_affinity = false;
+    TimeUs context_switch_us = 0;
+    double actual_exec_ratio_min = 1.0;  // 1.0 = always run at full WCET
+    bool random_cdag = false;
+    std::uint32_t rand_branches = 3;
 };
+
+void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
+    if (min_ratio >= 1.0) {
+        return;
+    }
+    std::mt19937_64 rng(seed ^ 0x9E3779B97F4A7C15ULL);
+    std::uniform_real_distribution<double> dist(min_ratio, 1.0);
+    for (auto& j : jobs) {
+        for (const auto& t : j.dag.tasks()) {
+            const TimeUs actual = std::max<TimeUs>(
+                1, static_cast<TimeUs>(std::llround(static_cast<double>(t.exec_time_us) * dist(rng))));
+            j.dag.set_task_actual_exec_time(t.id, std::min(actual, t.exec_time_us));
+        }
+    }
+}
 
 void apply_critical_chain_affinity(std::vector<GeneratedJob>& jobs, std::uint32_t m) {
     for (std::size_t k = 0; k < jobs.size(); ++k) {
@@ -84,6 +104,10 @@ PolicyBundle make_policy(const std::string& name) {
         b.shared = std::make_unique<BranchAdaptiveSharedState>();
         b.cpu = std::make_unique<BranchAdaptiveCPUScheduler>(1.0, b.shared.get());
         b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
+    } else if (name == "P2_Hybrid") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<HybridCongestionCPUScheduler>(4, b.shared.get());
+        b.net = std::make_unique<HybridCongestionNetworkScheduler>(4, b.shared.get());
     } else {
         throw std::invalid_argument("Unknown policy: " + name);
     }
@@ -183,7 +207,8 @@ int main(int argc, char* argv[]) {
         "B5_StaticCAE",
         "P1_Core_a0",
         "P1_Backlog_a05",
-        "P1_Backlog_a10"
+        "P1_Backlog_a10",
+        "P2_Hybrid"
     };
 
     std::vector<SweepPoint> points;
@@ -257,16 +282,40 @@ int main(int argc, char* argv[]) {
         c.deadline_slack_factor = 1.45;
         points.push_back({"I_Preemption", c, CommMode::AlwaysNetwork, em, 1, false});
     }
+    // Sweep J: Preemption Context-Switch Overhead Break-Even
+    for (TimeUs csw : {0, 5, 15, 30}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"J_CtxSwitch", c, CommMode::AlwaysNetwork,
+                          ExecMode::Preemptive, 1, false, csw, 1.0, false, 3});
+    }
+    // Sweep K: Actual Execution Time <= WCET (early completion slack)
+    for (double min_r : {1.0, 0.7, 0.5}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"K_EarlyExec", c, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 1, false, 0, min_r, false, 3});
+    }
+    // Sweep L: Parameterized Random Multi-Way Nested c-DAGs (2, 3, 4 branches)
+    for (std::uint32_t nb : {2u, 3u, 4u}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 0.55;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"L_RandomCDAG", c, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 2, false, 0, 1.0, true, nb});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,policy,"
+    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
-           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,wall_time_us\n";
+           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
     out << std::fixed << std::setprecision(6);
 
     const std::size_t total_runs = points.size() * num_seeds * policies.size();
@@ -277,9 +326,28 @@ int main(int argc, char* argv[]) {
     for (const SweepPoint& sp : points) {
         for (std::size_t s = 0; s < num_seeds; ++s) {
             const std::uint64_t seed = seed_base + s;
-            auto jobs = generate_workload(sp.cfg, seed);
+            std::vector<GeneratedJob> jobs;
+            if (sp.random_cdag) {
+                RandomCDAGConfig rc;
+                rc.num_branches = sp.rand_branches;
+                rc.include_nested_branch = true;
+                rc.parallel_width = 2;
+                rc.bandwidth_bps = sp.cfg.bandwidth_bps;
+                rc.target_ccr = sp.cfg.target_ccr;
+                rc.branch_asymmetry = sp.cfg.branch_asymmetry;
+                rc.light_branch_prob = sp.cfg.light_branch_prob;
+                rc.prop_latency_us = sp.cfg.prop_latency_us;
+                rc.deadline_slack_factor = sp.cfg.deadline_slack_factor;
+                jobs = generate_random_cdag_workload(
+                    sp.cfg.num_jobs, sp.cfg.num_cores, sp.cfg.target_utilization, rc, seed);
+            } else {
+                jobs = generate_workload(sp.cfg, seed);
+            }
             if (sp.apply_affinity) {
                 apply_critical_chain_affinity(jobs, sp.cfg.num_cores);
+            }
+            if (sp.actual_exec_ratio_min < 1.0) {
+                apply_early_exec(jobs, sp.actual_exec_ratio_min, seed);
             }
 
             for (const std::string& pol_name : policies) {
@@ -288,6 +356,7 @@ int main(int argc, char* argv[]) {
                                      sp.cfg.bandwidth_bps, *pb.net, sp.num_channels);
                 eng.set_comm_mode(sp.comm_mode);
                 eng.set_exec_mode(sp.exec_mode);
+                eng.set_context_switch_us(sp.context_switch_us);
                 for (const auto& j : jobs) {
                     eng.add_dag(j.dag, j.outcomes);
                 }
@@ -330,6 +399,9 @@ int main(int argc, char* argv[]) {
                     << (sp.cfg.correlated_topology ? 1 : 0) << ","
                     << (sp.comm_mode == CommMode::LocalityAware ? "LocalityAware" : "AlwaysNetwork") << ","
                     << (sp.exec_mode == ExecMode::Preemptive ? "Preemptive" : "NonPreemptive") << ","
+                    << sp.context_switch_us << ","
+                    << sp.actual_exec_ratio_min << ","
+                    << sp.rand_branches << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","
@@ -346,6 +418,7 @@ int main(int argc, char* argv[]) {
                     << res.metrics.net_schedule_decisions << ","
                     << res.metrics.branch_recomputes << ","
                     << res.metrics.cpu_preemptions << ","
+                    << res.metrics.total_context_switch_us << ","
                     << wall_us << "\n";
             }
         }

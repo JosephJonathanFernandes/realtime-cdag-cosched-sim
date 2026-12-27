@@ -23,6 +23,7 @@ POLICY_ORDER = [
     "P1_Core_a0",
     "P1_Backlog_a05",
     "P1_Backlog_a10",
+    "P2_Hybrid",
 ]
 
 POLICY_LABELS = {
@@ -34,6 +35,7 @@ POLICY_LABELS = {
     "P1_Core_a0": "P1-Core (a=0)",
     "P1_Backlog_a05": "P1-Backlog (a=0.5)",
     "P1_Backlog_a10": "P1-Backlog (a=1.0)",
+    "P2_Hybrid": "P2-Hybrid",
 }
 
 COLORS = {
@@ -45,6 +47,7 @@ COLORS = {
     "P1_Core_a0": "#2ca02c",
     "P1_Backlog_a05": "#ff7f0e",
     "P1_Backlog_a10": "#d62728",
+    "P2_Hybrid": "#17becf",
 }
 
 
@@ -181,6 +184,9 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "G_Locality": "comm_mode",
         "H_Channels": "num_channels",
         "I_Preemption": "exec_mode",
+        "J_CtxSwitch": "ctx_switch_us",
+        "K_EarlyExec": "actual_min_ratio",
+        "L_RandomCDAG": "rand_branches",
     }
 
     for sweep, x_col in sweep_x.items():
@@ -192,7 +198,8 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         for xval in sorted(sub[x_col].unique()):
             sx = sub[sub[x_col] == xval]
             for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet",
-                        "B5_StaticCAE", "P1_Core_a0", "P1_Backlog_a05", "P1_Backlog_a10"]:
+                        "B5_StaticCAE", "P1_Core_a0", "P1_Backlog_a05",
+                        "P1_Backlog_a10", "P2_Hybrid"]:
                 sp = sx[sx["policy"] == pol]
                 if sp.empty:
                     continue
@@ -227,7 +234,7 @@ def plot_locality(df: pd.DataFrame, out_path: Path) -> None:
     sub = df[df["sweep"] == "G_Locality"]
     if sub.empty:
         return
-    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0"]
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0", "P2_Hybrid"]
     x = np.arange(len(pols))
     width = 0.36
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
@@ -256,7 +263,7 @@ def plot_grouped_bar(df: pd.DataFrame, sweep: str, group_col: str, groups,
     sub = df[df["sweep"] == sweep]
     if sub.empty:
         return
-    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0"]
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet", "B5_StaticCAE", "P1_Core_a0", "P2_Hybrid"]
     x = np.arange(len(pols))
     width = 0.36
     palette = ["#1f77b4", "#2ca02c", "#ff7f0e"]
@@ -313,8 +320,17 @@ def main() -> None:
                      "Deadline Miss Ratio (%)",
                      "Non-Preemptive vs. Preemptive CPU Execution (CCR=0.40, slack=1.45)",
                      res_dir / "fig10_preemption_comparison.png")
+    plot_sweep(df, "J_CtxSwitch", "ctx_switch_us", "Preemption Context-Switch Overhead (us)",
+               "DMR vs. Context-Switch Overhead (Preemptive, CCR=0.40, slack=1.45)",
+               res_dir / "fig11_ctx_switch.png")
+    plot_sweep(df, "K_EarlyExec", "actual_min_ratio", "Min Actual / WCET Ratio",
+               "DMR vs. Early Task Completion (Actual <= WCET, CCR=0.40)",
+               res_dir / "fig12_early_exec.png")
+    plot_sweep(df, "L_RandomCDAG", "rand_branches", "Outer Multi-Way Branch Count",
+               "DMR on Nested Multi-Way Random c-DAGs (q=2, CCR=0.55)",
+               res_dir / "fig13_random_cdag.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 10 figures and results/summary_report.md.")
+    print("Generated 13 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

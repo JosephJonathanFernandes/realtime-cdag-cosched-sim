@@ -113,3 +113,24 @@ Full raw tables are in [summary_report.md](../results/summary_report.md) and [sw
 3. **Zero Context-Switch & Migration Cost:** `ExecMode::Preemptive` charges zero overhead for preemption and cross-core migration; real RTOS overheads would narrow preemption gains.
 4. **Literature Adaptations:** `B1`–`B5` are non-preemptive (or preemptive in Sweep I) shared-channel adaptations, not exact reproductions of original preemptive/offline SMT papers.
 5. **Unverified Exhaustive Novelty:** The 12-paper literature survey supports our research hypothesis, but does not exhaustively prove that no prior work studied a similar online heuristic.
+
+---
+
+## 7. Follow-Up Extensions & New Findings (Sweeps J–L, `P2-Hybrid`, CI & `O(log N)` Heaps)
+
+All 6 follow-up engineering and research features are implemented and verified (**82/82 CTest tests passing**, `8,550` paired-seed runs across `38` configs × `25` seeds × `9` policies, CI workflow in [ci.yml](../.github/workflows/ci.yml)).
+
+1. **`P2-Hybrid` (Congestion-Adaptive Co-Scheduler, threshold = 4 queued messages):**
+   - **Best overall DMR across moderate-congestion and early-execution regimes:**
+     - `I_Preemption (NonPreemptive)`: **`40.13%`** vs. `B2` `41.40%`, `P1-Core` `42.93%`, `B5` `43.80%`.
+     - `I_Preemption (Preemptive)`: **`39.73%`** (lowest of all 9 policies).
+     - `J_CtxSwitch`: lowest DMR at **every** overhead level (`0, 5, 15, 30 us`: `39.73%`, `40.20%`, `40.73%`, `44.67%`).
+     - `K_EarlyExec (actual_min_ratio = 0.7)`: **`35.80%`** vs. `B2` `38.00%`, `P1-Core` `39.33%`, `B5` `40.87%`.
+   - **Honest limitation (fixed threshold):** In `H_Channels` at `q = 4`, `P2-Hybrid` (`10.80%`) trailed `P1-Core` (`5.13%`) because a fixed threshold of `4` queued messages switches to job-level EDF too early when 4 channels are available. Normalizing the threshold by `num_channels` is a natural next refinement.
+2. **Preemption Context-Switch Break-Even (`J_CtxSwitch`, [fig11_ctx_switch.png](../results/fig11_ctx_switch.png)):**
+   - Empirical break-even between `Preemptive` and `NonPreemptive` lies between **`5 us` and `15 us`**: at `5 us`, `Preemptive` `P1-Core` (`42.67%`) and `B2` (`41.07%`) still slightly beat `NonPreemptive` (`42.93%`, `41.40%`); at `15 us`, `NonPreemptive` wins across all policies; at `30 us`, preemption degrades `B2` by `+5.07 pp`.
+3. **Early Task Completion (`K_EarlyExec`, [fig12_early_exec.png](../results/fig12_early_exec.png)):**
+   - When tasks finish below WCET (`actual_min_ratio = 0.5, 0.7`), `P1-Core` widens its paired advantage over `B5_StaticCAE` from `-0.87 pp` (`12W/8T/5L`) to **`-1.53 pp` with zero losses** (`14W/11T/0L` at `0.7`, `12W/13T/0L` at `0.5`).
+4. **Random Multi-Way Nested c-DAGs (`L_RandomCDAG`, [fig13_random_cdag.png](../results/fig13_random_cdag.png)):**
+   - All 9 policies completed 2-, 3-, and 4-way nested random c-DAGs cleanly with `0.00%` DMR (`Net Util = 0.559` at `q = 2, CCR = 0.55`); tighter slack or `q = 1` is needed to induce deadline pressure in this sweep.
+5. **Engineering:** GitHub Actions CI added ([ci.yml](../.github/workflows/ci.yml)), and static schedulers + `P1-Core` + `BranchAdaptiveNetworkScheduler` upgraded to `O(log N)` versioned binary heaps with scheduler-local `local_versions_`.

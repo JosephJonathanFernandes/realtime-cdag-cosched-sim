@@ -1,0 +1,41 @@
+name: C++17 Build & CTest
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++
+
+      - name: Standalone strict C++17 syntax check
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only \
+            src/dag.cpp \
+            src/branch_manager.cpp \
+            src/cpu_manager.cpp \
+            src/network_manager.cpp \
+            src/urgency.cpp \
+            src/workload_generator.cpp \
+            src/fifo_scheduler.cpp \
+            src/fifo_network_scheduler.cpp \
+            src/edf_scheduler.cpp \
+            src/co_schedulers.cpp \
+            src/simulation_engine.cpp
+
+      - name: Configure CMake (Ninja Release)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build all targets
+        run: cmake --build build
+
+      - name: Run full CTest suite
+        run: ctest --test-dir build --output-on-failure

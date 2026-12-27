@@ -41,9 +41,9 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/cpu_scheduler.hpp`, `src/fifo_scheduler.cpp` | `ICPUScheduler` interface & `FIFOScheduler` |
 | `include/sim/edf_scheduler.hpp`, `src/edf_scheduler.cpp` | `GlobalEDFScheduler` baseline (5-key tie-breaking) |
 | `include/sim/network_scheduler.hpp`, `src/fifo_network_scheduler.cpp` | `INetworkScheduler` interface & `FIFONetworkScheduler` |
-| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | Baselines (EDF-Net, CPF, HLF, Static-CAE), `P1-Core`, and `P1-Backlog` |
+| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | `O(log N)` baselines (B2–B5), `P1-Core`, `P1-Backlog`, and `P2-Hybrid` |
 | `include/sim/simulation_engine.hpp`, `src/simulation_engine.cpp` | Two-Phase timestamp drain engine, job/message/network metrics |
-| `tests/m1_tests.cpp`..`m7_tests.cpp` | GoogleTest suites for M1–M7 (76 tests total) |
+| `tests/m1_tests.cpp`..`m8_tests.cpp` | GoogleTest suites for M1–M8 (82 tests total) |
 | `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M3 |
 
 ## Non-Negotiable Invariants

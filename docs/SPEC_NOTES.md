@@ -103,3 +103,10 @@ Explicitly deferred to later milestones:
 - **`ExecMode::NonPreemptive` (default):** Tasks run to completion without interruption.
 - **`ExecMode::Preemptive` (opt-in):** After Phase 2 fills all idle cores, ready tasks may preempt a strictly lower-priority running task (according to `ICPUScheduler::is_higher_priority()`). Preemption uses zero context-switch overhead, truncates the active `ExecutionInterval` in `CPUResourceManager::history()`, deducts elapsed execution from `remaining_exec_us`, and lazily cancels the victim's old `TaskComplete` event via `task_generation`.
 - **Multi-Channel Network (`num_channels = q >= 1`):** `NetworkResourceManager` already supports `q` identical shared channels; Sweep H evaluates `q in {1, 2, 4}` alongside unit tests in `tests/m7_tests.cpp`.
+
+## 9. Milestone 8 Extensions (`P2-Hybrid`, Context-Switch Overhead, Early Execution, Random c-DAGs & `O(log N)` Heaps)
+
+- **`P2-Hybrid` (`HybridCongestionCPUScheduler` / `HybridCongestionNetworkScheduler`):** Switches from dynamic `LST^dyn` / `LMS^dyn` (when queued network messages `< congestion_threshold`) to job-level deadline `d_k` (when `>= congestion_threshold`). Uses a fixed threshold (`4` in `exp_runner.exe`).
+- **Context-Switch Overhead (`context_switch_us >= 0`):** On preemption, the victim is truncated at `now_us`, and the preempting task occupies `[now_us, now_us + context_switch_us + remaining_exec_us)`. The task cannot be preempted while inside its context-switch window (`now_us <= work_start_on_core[c]`).
+- **Early Execution (`actual_exec_time_us`):** Optional per-task actual duration constrained to `[1, exec_time_us]`. Schedulers and `compute_dag_urgency()` strictly observe `exec_time_us` (WCET) only.
+- **`O(log N)` Versioned Heaps:** All static schedulers (B2–B5), `P1-Core` (`alpha == 0`), and `BranchAdaptiveNetworkScheduler` use `std::priority_queue` with scheduler-local `local_versions_` lazy invalidation (preventing shared-state version clobbering between CPU and network instances).

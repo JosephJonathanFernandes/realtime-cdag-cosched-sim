@@ -1,5 +1,7 @@
 # realtime-cdag-cosched-sim
 
+[![C++17 Build & CTest](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml)
+
 Discrete-event C++17 simulator for investigating real-time co-scheduling and branch-adaptive reprioritization of computational tasks and network messages in conditional Directed Acyclic Graphs (c-DAGs) under shared-channel contention.
 
 > **Research Status:** Independent undergraduate research project inspired by the problem of co-scheduling tasks and messages in conditional DAGs under real-time constraints. Not a formal schedulability proof engine — results are empirical simulation measurements across paired-seed workloads.
@@ -13,7 +15,7 @@ Discrete-event C++17 simulator for investigating real-time co-scheduling and bra
 - [x] **Milestone 4:** Conditional DAGs, conjunctive guard predicates, causal/OR-group validation, `ConditionalBranchManager`, pre-sampled paired-seed outcomes, AND/OR joins, deferred correlated edges, branch pruning, and 9 GoogleTest correctness tests.
 - [x] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`), worked-example verification tests, baseline schedulers (B2–B5), `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
 - [x] **Milestone 6:** Seeded conditional DAG workload generator, paired-seed experiment CLI runner (`exp_runner`), Python/Matplotlib/NetworkX analysis pipeline (`analysis/analyze_results.py`), 10 figures, and empirical summary report.
-- [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive`, multi-channel scaling (`H_Channels`), preemption sweep (`I_Preemption`), 76 GoogleTests, and [Technical Report](docs/TECHNICAL_REPORT.md).
+- [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, `P2-Hybrid` congestion-adaptive co-scheduler, `O(log N)` versioned heaps, multi-way nested random c-DAG generator, GitHub Actions CI, 13 figures, **82 GoogleTests**, and [Technical Report](docs/TECHNICAL_REPORT.md).
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
