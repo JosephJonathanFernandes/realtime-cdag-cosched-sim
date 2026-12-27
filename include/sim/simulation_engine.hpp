@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "sim/branch_manager.hpp"
 #include "sim/cpu_manager.hpp"
 #include "sim/cpu_scheduler.hpp"
 #include "sim/dag.hpp"
@@ -56,15 +57,26 @@ struct MessageRecord {
     ChannelId channel_id = 0;
     bool bypassed_channel = false;
     bool delivered = false;
+    bool pruned = false;
 };
 
 struct NetworkMetrics {
     std::size_t total_messages = 0;
     std::size_t channel_transmitted_messages = 0;
+    std::size_t pruned_messages = 0;
     Bits total_transmitted_bits = 0;
     TimeUs network_busy_time_us = 0;
     double network_utilization = 0.0;
     double mean_queue_wait_us = 0.0;
+};
+
+struct BranchResolutionRecord {
+    JobId job_id = 0;
+    TaskId branch_task_id = 0;
+    BranchOutcome outcome = 0;
+    TimeUs resolved_at_us = 0;
+    std::size_t pruned_tasks = 0;
+    std::size_t pruned_edges = 0;
 };
 
 struct DispatchSnapshot {
@@ -81,6 +93,8 @@ struct JobRecord {
     TimeUs absolute_deadline_us = 0;
     TimeUs completion_time_us = 0;
     TimeUs tardiness_us = 0;
+    std::size_t active_tasks = 0;
+    std::size_t pruned_tasks = 0;
     bool completed = false;
     bool missed_deadline = false;
 };
@@ -105,6 +119,7 @@ struct SimulationResult {
     NetworkMetrics network_metrics;
     std::vector<ExecutionInterval> cpu_history;
     std::vector<TransmissionInterval> network_history;
+    std::vector<BranchResolutionRecord> branch_resolutions;
     std::vector<DispatchSnapshot> dispatch_snapshots;
     std::vector<Event> processed_events;
     TimeUs makespan_us = 0;
@@ -126,10 +141,13 @@ public:
                      INetworkScheduler& net_scheduler,
                      std::uint32_t num_channels = 1);
 
-    // Validates and registers a DAG job. Throws std::invalid_argument if DAG is
-    // invalid, job_id is already registered, or CPU-only mode receives a DAG
-    // with non-zero message size / propagation latency.
+    // Validates and registers an unconditional DAG job. Throws std::invalid_argument
+    // if DAG is invalid, contains branch nodes (use the 2-arg overload), job_id is
+    // already registered, or CPU-only mode receives a DAG with network cost.
     void add_dag(const DAG& dag);
+
+    // Validates and registers a conditional DAG job with pre-sampled branch outcomes.
+    void add_dag(const DAG& dag, const BranchOutcomeMap& branch_outcomes);
 
     // Runs discrete-event simulation with Two-Phase same-timestamp draining.
     SimulationResult run();
@@ -141,6 +159,7 @@ private:
     BitsPerSec network_bandwidth_bps_ = 0;
     std::uint32_t num_channels_ = 0;
     INetworkScheduler* net_scheduler_ = nullptr;
+    ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
 };
 

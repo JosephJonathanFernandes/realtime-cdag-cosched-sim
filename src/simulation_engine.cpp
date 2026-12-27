@@ -22,6 +22,14 @@ TimeUs checked_add_time(TimeUs base, TimeUs delta, const std::string& context) {
     return base + delta;
 }
 
+enum class EdgeStatus : std::uint8_t {
+    Pending = 0,
+    Deferred = 1,
+    Emitted = 2,
+    Delivered = 3,
+    Pruned = 4
+};
+
 }  // namespace
 
 SimulationEngine::SimulationEngine(std::uint32_t num_cores, ICPUScheduler& scheduler)
@@ -61,6 +69,11 @@ void SimulationEngine::add_dag(const DAG& dag) {
         throw std::invalid_argument("Cannot add invalid DAG (job " +
                                     std::to_string(dag.job_id()) + "): " + vr.error);
     }
+    if (dag.has_branch_nodes()) {
+        throw std::invalid_argument(
+            "Conditional DAG (job " + std::to_string(dag.job_id()) +
+            ") contains branch nodes; use add_dag(dag, branch_outcomes).");
+    }
     if (dags_.find(dag.job_id()) != dags_.end()) {
         throw std::invalid_argument("Duplicate job_id: " + std::to_string(dag.job_id()));
     }
@@ -77,12 +90,36 @@ void SimulationEngine::add_dag(const DAG& dag) {
     dags_.emplace(dag.job_id(), dag);
 }
 
+void SimulationEngine::add_dag(const DAG& dag, const BranchOutcomeMap& branch_outcomes) {
+    const ValidationResult vr = dag.validate();
+    if (!vr.ok) {
+        throw std::invalid_argument("Cannot add invalid DAG (job " +
+                                    std::to_string(dag.job_id()) + "): " + vr.error);
+    }
+    if (dags_.find(dag.job_id()) != dags_.end()) {
+        throw std::invalid_argument("Duplicate job_id: " + std::to_string(dag.job_id()));
+    }
+    if (!network_enabled_) {
+        for (const Edge& e : dag.edges()) {
+            if (e.message_size_bits > 0 || e.prop_latency_us > 0) {
+                throw std::invalid_argument(
+                    "DAG (job " + std::to_string(dag.job_id()) + ") edge " +
+                    std::to_string(e.src) + " -> " + std::to_string(e.dst) +
+                    " has network cost, but SimulationEngine is in CPU-only mode.");
+            }
+        }
+    }
+    branch_mgr_.register_job(dag.job_id(), dag, branch_outcomes);
+    dags_.emplace(dag.job_id(), dag);
+}
+
 SimulationResult SimulationEngine::run() {
     SimulationResult result;
     CPUResourceManager cpu(num_cores_);
     std::unique_ptr<NetworkResourceManager> net;
     EventQueue eq;
     scheduler_.reset();
+    branch_mgr_.reset_runtime_state();
 
     if (network_enabled_) {
         net = std::make_unique<NetworkResourceManager>(num_channels_,
@@ -92,6 +129,8 @@ SimulationResult SimulationEngine::run() {
 
     std::map<std::pair<JobId, TaskId>, std::size_t> remaining_deps;
     std::map<JobId, std::size_t> remaining_job_tasks;
+    std::map<MessageKey, EdgeStatus> edge_status;
+    std::map<JobId, std::vector<Edge>> deferred_edges;
     std::uint64_t next_task_enqueue_seq = 0;
     std::uint64_t next_msg_enqueue_seq = 0;
 
@@ -106,6 +145,8 @@ SimulationResult SimulationEngine::run() {
             dag.absolute_deadline_us(),
             0,
             0,
+            0,
+            0,
             false,
             false
         };
@@ -118,17 +159,36 @@ SimulationResult SimulationEngine::run() {
             };
             remaining_deps[key] = dag.in_degree(t.id);
         }
-        if (network_enabled_) {
-            for (const Edge& e : dag.edges()) {
-                const MessageKey mkey{job_id, e.src, e.dst};
+        for (const Edge& e : dag.edges()) {
+            const MessageKey mkey{job_id, e.src, e.dst};
+            edge_status[mkey] = EdgeStatus::Pending;
+            if (network_enabled_) {
                 result.message_records[mkey] = MessageRecord{
                     job_id, e.src, e.dst, e.message_size_bits, e.prop_latency_us,
-                    0, 0, 0, 0, 0, 0, 0, false, false
+                    0, 0, 0, 0, 0, 0, 0, false, false, false
                 };
             }
         }
         eq.push(Event{dag.release_time_us(), EventType::JobRelease, job_id, 0, 0, 0, 0, 0});
     }
+
+    auto finalize_job_if_done = [&](JobId job_id) {
+        if (remaining_job_tasks.at(job_id) != 0) {
+            return;
+        }
+        JobRecord& jrec = result.job_records.at(job_id);
+        if (jrec.completed) {
+            return;
+        }
+        jrec.completed = true;
+        if (jrec.completion_time_us > jrec.absolute_deadline_us) {
+            jrec.missed_deadline = true;
+            jrec.tardiness_us = jrec.completion_time_us - jrec.absolute_deadline_us;
+        } else {
+            jrec.missed_deadline = false;
+            jrec.tardiness_us = 0;
+        }
+    };
 
     auto mark_ready = [&](JobId job_id, TaskId task_id, TimeUs now_us) {
         const auto key = std::make_pair(job_id, task_id);
@@ -143,6 +203,103 @@ SimulationResult SimulationEngine::run() {
         const TimeUs job_deadline = result.job_records.at(job_id).absolute_deadline_us;
         scheduler_.on_task_ready(
             ReadyTaskRef{job_id, task_id, job_deadline, now_us, next_task_enqueue_seq++});
+    };
+
+    auto is_conditional_task_ready = [&](JobId job_id, TaskId task_id) -> bool {
+        const DAG& dag = dags_.at(job_id);
+        const Task& task = dag.task(task_id);
+        if (result.task_records.at({job_id, task_id}).state != TaskState::Pending) {
+            return false;
+        }
+        if (branch_mgr_.evaluate_guard(job_id, task.guard) != GuardEval::True) {
+            return false;
+        }
+        std::map<TaskId, bool> or_group_satisfied;
+        for (const Edge& e : dag.incoming_edges(task_id)) {
+            const MessageKey mkey{job_id, e.src, e.dst};
+            const EdgeStatus st = edge_status.at(mkey);
+            if (!e.or_group_branch_id.has_value()) {
+                // Mandatory AND-edge: must be delivered unless pruned.
+                if (st != EdgeStatus::Pruned && st != EdgeStatus::Delivered) {
+                    return false;
+                }
+            } else {
+                const TaskId bid = *e.or_group_branch_id;
+                if (or_group_satisfied.find(bid) == or_group_satisfied.end()) {
+                    or_group_satisfied[bid] = false;
+                }
+                if (branch_mgr_.is_resolved(job_id, bid)) {
+                    const BranchOutcome chosen = branch_mgr_.resolved_outcome(job_id, bid);
+                    for (const GuardLiteral& lit : e.guard.literals) {
+                        if (lit.branch_task_id == bid &&
+                            lit.expected_outcome == chosen &&
+                            st == EdgeStatus::Delivered) {
+                            or_group_satisfied[bid] = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (const auto& kv : or_group_satisfied) {
+            if (!kv.second) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    auto try_mark_ready_conditional = [&](JobId job_id, TaskId task_id, TimeUs now_us) {
+        if (is_conditional_task_ready(job_id, task_id)) {
+            mark_ready(job_id, task_id, now_us);
+        }
+    };
+
+    auto emit_edge = [&](JobId job_id, const Edge& e, TimeUs now_us) {
+        const MessageKey mkey{job_id, e.src, e.dst};
+        EdgeStatus& st = edge_status.at(mkey);
+        if (st == EdgeStatus::Pruned || st == EdgeStatus::Emitted ||
+            st == EdgeStatus::Delivered) {
+            return;
+        }
+        const DAG& dag = dags_.at(job_id);
+        if (!network_enabled_) {
+            st = EdgeStatus::Delivered;
+            if (!dag.has_branch_nodes()) {
+                const auto dst_key = std::make_pair(job_id, e.dst);
+                if (remaining_deps.at(dst_key) == 0) {
+                    throw std::logic_error("Dependency count underflow.");
+                }
+                if (--remaining_deps[dst_key] == 0) {
+                    mark_ready(job_id, e.dst, now_us);
+                }
+            } else {
+                try_mark_ready_conditional(job_id, e.dst, now_us);
+            }
+        } else {
+            MessageRecord& mrec = result.message_records.at(mkey);
+            mrec.ready_time_us = now_us;
+            st = EdgeStatus::Emitted;
+            if (e.message_size_bits == 0) {
+                // Zero-size message: zero serialization occupancy, bypasses channel.
+                // If L == 0, delivered at now_us and drained in the same Phase 1 loop.
+                mrec.bypassed_channel = true;
+                mrec.serialization_time_us = 0;
+                mrec.tx_start_us = now_us;
+                mrec.ser_end_us = now_us;
+                mrec.queue_wait_us = 0;
+                const TimeUs deliver_at = checked_add_time(
+                    now_us, e.prop_latency_us,
+                    "zero-size message delivery for job " + std::to_string(job_id) +
+                        ", edge " + std::to_string(e.src) + "->" +
+                        std::to_string(e.dst));
+                eq.push(Event{deliver_at, EventType::MsgDelivered, job_id,
+                              e.src, e.dst, 0, 0, 0});
+            } else {
+                net_scheduler_->on_message_ready(ReadyMessageRef{
+                    job_id, e.src, e.dst, e.message_size_bits,
+                    e.prop_latency_us, now_us, next_msg_enqueue_seq++});
+            }
+        }
     };
 
     // Two-Phase Timestamp Drain:
@@ -174,7 +331,11 @@ SimulationResult SimulationEngine::run() {
                 }
                 std::sort(entry_tasks.begin(), entry_tasks.end());
                 for (TaskId tid : entry_tasks) {
-                    mark_ready(ev.job_id, tid, now_us);
+                    if (!dag.has_branch_nodes()) {
+                        mark_ready(ev.job_id, tid, now_us);
+                    } else {
+                        try_mark_ready_conditional(ev.job_id, tid, now_us);
+                    }
                 }
             } else if (ev.type == EventType::TaskComplete) {
                 cpu.release(ev.core_id, ev.job_id, ev.task_id, now_us);
@@ -187,71 +348,137 @@ SimulationResult SimulationEngine::run() {
                 rec.finish_us = now_us;
                 result.makespan_us = std::max(result.makespan_us, now_us);
 
-                // Completion-time deadline accounting: jobs continue running after a
-                // deadline miss, so F_k = max(finish_us) is known when the final task
-                // of job k completes. F_k <= d_k is on-time; F_k > d_k is a miss.
                 JobRecord& jrec = result.job_records.at(ev.job_id);
                 jrec.completion_time_us = std::max(jrec.completion_time_us, now_us);
+                ++jrec.active_tasks;
                 if (remaining_job_tasks.at(ev.job_id) == 0) {
                     throw std::logic_error("Job task counter underflow.");
                 }
-                if (--remaining_job_tasks[ev.job_id] == 0) {
-                    jrec.completed = true;
-                    if (jrec.completion_time_us > jrec.absolute_deadline_us) {
-                        jrec.missed_deadline = true;
-                        jrec.tardiness_us =
-                            jrec.completion_time_us - jrec.absolute_deadline_us;
-                    } else {
-                        jrec.missed_deadline = false;
-                        jrec.tardiness_us = 0;
-                    }
-                }
+                --remaining_job_tasks[ev.job_id];
 
                 const DAG& dag = dags_.at(ev.job_id);
-                if (!network_enabled_) {
-                    std::vector<TaskId> succs = dag.successors(ev.task_id);
-                    std::sort(succs.begin(), succs.end());
-                    for (TaskId dst : succs) {
-                        const auto dst_key = std::make_pair(ev.job_id, dst);
-                        if (remaining_deps.at(dst_key) == 0) {
-                            throw std::logic_error("Dependency count underflow.");
+                const Task& completed_task = dag.task(ev.task_id);
+
+                // Resolve conditional branch BEFORE emitting outgoing edges or
+                // pruning/releasing correlated subgraphs.
+                if (completed_task.is_branch_node) {
+                    const BranchOutcome outcome =
+                        branch_mgr_.resolve_branch(ev.job_id, ev.task_id);
+                    std::size_t pruned_tasks_count = 0;
+                    std::size_t pruned_edges_count = 0;
+
+                    // Prune tasks whose guard is now False.
+                    std::vector<TaskId> pending_ids;
+                    for (const Task& t : dag.tasks()) {
+                        TaskRecord& trec = result.task_records.at({ev.job_id, t.id});
+                        if (trec.state != TaskState::Pending) {
+                            continue;
                         }
-                        if (--remaining_deps[dst_key] == 0) {
-                            mark_ready(ev.job_id, dst, now_us);
+                        if (branch_mgr_.evaluate_guard(ev.job_id, t.guard) ==
+                            GuardEval::False) {
+                            trec.state = TaskState::Pruned;
+                            if (remaining_job_tasks.at(ev.job_id) == 0) {
+                                throw std::logic_error(
+                                    "Job task counter underflow during pruning.");
+                            }
+                            --remaining_job_tasks[ev.job_id];
+                            ++jrec.pruned_tasks;
+                            ++pruned_tasks_count;
+                        } else {
+                            pending_ids.push_back(t.id);
                         }
                     }
-                } else {
-                    std::vector<Edge> out = dag.outgoing_edges(ev.task_id);
-                    std::sort(out.begin(), out.end(),
-                              [](const Edge& a, const Edge& b) { return a.dst < b.dst; });
-                    for (const Edge& e : out) {
-                        const MessageKey mkey{ev.job_id, e.src, e.dst};
-                        MessageRecord& mrec = result.message_records.at(mkey);
-                        mrec.ready_time_us = now_us;
 
-                        if (e.message_size_bits == 0) {
-                            // Zero-size message: zero serialization occupancy, bypasses
-                            // the network channel. If L == 0, delivered at now_us and
-                            // drained in the same Phase 1 loop before dispatch.
-                            mrec.bypassed_channel = true;
-                            mrec.serialization_time_us = 0;
-                            mrec.tx_start_us = now_us;
-                            mrec.ser_end_us = now_us;
-                            mrec.queue_wait_us = 0;
-                            const TimeUs deliver_at = checked_add_time(
-                                now_us, e.prop_latency_us,
-                                "zero-size message delivery for job " +
-                                    std::to_string(ev.job_id) + ", edge " +
-                                    std::to_string(e.src) + "->" + std::to_string(e.dst));
-                            eq.push(Event{deliver_at, EventType::MsgDelivered, ev.job_id,
-                                          e.src, e.dst, 0, 0, 0});
-                        } else {
-                            net_scheduler_->on_message_ready(ReadyMessageRef{
-                                ev.job_id, e.src, e.dst, e.message_size_bits,
-                                e.prop_latency_us, now_us, next_msg_enqueue_seq++});
+                    // Prune edges whose guard is now False (never emitted or transmitted).
+                    for (const Edge& e : dag.edges()) {
+                        const MessageKey mkey{ev.job_id, e.src, e.dst};
+                        EdgeStatus& st = edge_status.at(mkey);
+                        if (st == EdgeStatus::Pruned || st == EdgeStatus::Delivered) {
+                            continue;
                         }
+                        if (branch_mgr_.evaluate_guard(ev.job_id, e.guard) ==
+                            GuardEval::False) {
+                            if (st == EdgeStatus::Emitted) {
+                                throw std::logic_error(
+                                    "Cannot prune edge that was already emitted.");
+                            }
+                            st = EdgeStatus::Pruned;
+                            ++pruned_edges_count;
+                            if (network_enabled_) {
+                                result.message_records.at(mkey).pruned = true;
+                            }
+                        }
+                    }
+
+                    result.branch_resolutions.push_back(BranchResolutionRecord{
+                        ev.job_id, ev.task_id, outcome, now_us,
+                        pruned_tasks_count, pruned_edges_count
+                    });
+
+                    // Release any previously deferred outgoing edges whose guards
+                    // just evaluated to True.
+                    std::vector<Edge> still_deferred;
+                    std::vector<Edge> ready_to_emit;
+                    for (const Edge& e : deferred_edges[ev.job_id]) {
+                        const MessageKey mkey{ev.job_id, e.src, e.dst};
+                        if (edge_status.at(mkey) == EdgeStatus::Pruned) {
+                            continue;
+                        }
+                        const GuardEval ge =
+                            branch_mgr_.evaluate_guard(ev.job_id, e.guard);
+                        if (ge == GuardEval::True) {
+                            ready_to_emit.push_back(e);
+                        } else if (ge == GuardEval::Unknown) {
+                            still_deferred.push_back(e);
+                        }
+                    }
+                    deferred_edges[ev.job_id] = std::move(still_deferred);
+                    std::sort(ready_to_emit.begin(), ready_to_emit.end(),
+                              [](const Edge& a, const Edge& b) {
+                                  if (a.src != b.src) {
+                                      return a.src < b.src;
+                                  }
+                                  return a.dst < b.dst;
+                              });
+                    for (const Edge& e : ready_to_emit) {
+                        emit_edge(ev.job_id, e, now_us);
+                    }
+
+                    // Re-check readiness for remaining Pending tasks (e.g., OR-joins
+                    // whose branch variable just resolved).
+                    std::sort(pending_ids.begin(), pending_ids.end());
+                    for (TaskId pid : pending_ids) {
+                        try_mark_ready_conditional(ev.job_id, pid, now_us);
                     }
                 }
+
+                // Process outgoing edges of the completing task in ascending dst order.
+                std::vector<Edge> out = dag.outgoing_edges(ev.task_id);
+                std::sort(out.begin(), out.end(),
+                          [](const Edge& a, const Edge& b) { return a.dst < b.dst; });
+                for (const Edge& e : out) {
+                    const MessageKey mkey{ev.job_id, e.src, e.dst};
+                    if (edge_status.at(mkey) == EdgeStatus::Pruned) {
+                        continue;
+                    }
+                    const GuardEval ge =
+                        dag.has_branch_nodes()
+                            ? branch_mgr_.evaluate_guard(ev.job_id, e.guard)
+                            : GuardEval::True;
+                    if (ge == GuardEval::False) {
+                        edge_status[mkey] = EdgeStatus::Pruned;
+                        if (network_enabled_) {
+                            result.message_records.at(mkey).pruned = true;
+                        }
+                    } else if (ge == GuardEval::Unknown) {
+                        edge_status[mkey] = EdgeStatus::Deferred;
+                        deferred_edges[ev.job_id].push_back(e);
+                    } else {
+                        emit_edge(ev.job_id, e, now_us);
+                    }
+                }
+
+                finalize_job_if_done(ev.job_id);
             } else if (ev.type == EventType::MsgChannelFree) {
                 if (!net) {
                     throw std::logic_error("MsgChannelFree event in CPU-only mode.");
@@ -263,6 +490,12 @@ SimulationResult SimulationEngine::run() {
                 }
                 const MessageKey mkey{ev.job_id, ev.task_id, ev.dst_task_id};
                 MessageRecord& mrec = result.message_records.at(mkey);
+                if (mrec.pruned) {
+                    throw std::logic_error("Pruned message unexpectedly delivered for job " +
+                                           std::to_string(ev.job_id) + ", edge " +
+                                           std::to_string(ev.task_id) + "->" +
+                                           std::to_string(ev.dst_task_id) + ".");
+                }
                 if (mrec.delivered) {
                     throw std::logic_error("Duplicate message delivery for job " +
                                            std::to_string(ev.job_id) + ", edge " +
@@ -271,13 +504,20 @@ SimulationResult SimulationEngine::run() {
                 }
                 mrec.delivered = true;
                 mrec.delivery_us = now_us;
+                edge_status[mkey] = EdgeStatus::Delivered;
 
-                const auto dst_key = std::make_pair(ev.job_id, ev.dst_task_id);
-                if (remaining_deps.at(dst_key) == 0) {
-                    throw std::logic_error("Dependency count underflow on message delivery.");
-                }
-                if (--remaining_deps[dst_key] == 0) {
-                    mark_ready(ev.job_id, ev.dst_task_id, now_us);
+                const DAG& dag = dags_.at(ev.job_id);
+                if (!dag.has_branch_nodes()) {
+                    const auto dst_key = std::make_pair(ev.job_id, ev.dst_task_id);
+                    if (remaining_deps.at(dst_key) == 0) {
+                        throw std::logic_error(
+                            "Dependency count underflow on message delivery.");
+                    }
+                    if (--remaining_deps[dst_key] == 0) {
+                        mark_ready(ev.job_id, ev.dst_task_id, now_us);
+                    }
+                } else {
+                    try_mark_ready_conditional(ev.job_id, ev.dst_task_id, now_us);
                 }
             }
         }
@@ -327,6 +567,12 @@ SimulationResult SimulationEngine::run() {
                 }
                 const ChannelId ch_id = *maybe_ch;
                 const ReadyMessageRef mref = *maybe_msg;
+                const MessageKey mkey{mref.job_id, mref.src_task_id, mref.dst_task_id};
+                MessageRecord& mrec = result.message_records.at(mkey);
+                if (mrec.pruned) {
+                    throw std::logic_error("Pruned message dispatched to network channel.");
+                }
+
                 const TimeUs t_ser = compute_serialization_time_us(
                     mref.size_bits, network_bandwidth_bps_);
                 const TimeUs ser_end = checked_add_time(
@@ -343,8 +589,6 @@ SimulationResult SimulationEngine::run() {
                 net->assign(ch_id, mref.job_id, mref.src_task_id, mref.dst_task_id,
                             now_us, ser_end, delivery, mref.size_bits);
 
-                const MessageKey mkey{mref.job_id, mref.src_task_id, mref.dst_task_id};
-                MessageRecord& mrec = result.message_records.at(mkey);
                 mrec.serialization_time_us = t_ser;
                 mrec.tx_start_us = now_us;
                 mrec.ser_end_us = ser_end;
@@ -364,10 +608,11 @@ SimulationResult SimulationEngine::run() {
         }
     }
 
-    // Post-run correctness invariants.
+    // Post-run correctness invariants: every task must end Completed or Pruned.
     result.all_tasks_completed = true;
     for (const auto& kv : result.task_records) {
-        if (kv.second.state != TaskState::Completed) {
+        if (kv.second.state != TaskState::Completed &&
+            kv.second.state != TaskState::Pruned) {
             result.all_tasks_completed = false;
             break;
         }
@@ -385,7 +630,9 @@ SimulationResult SimulationEngine::run() {
         long double wait_sum = 0.0L;
         for (const auto& kv : result.message_records) {
             const MessageRecord& mrec = kv.second;
-            if (!mrec.bypassed_channel && mrec.delivered) {
+            if (mrec.pruned) {
+                ++nm.pruned_messages;
+            } else if (!mrec.bypassed_channel && mrec.delivered) {
                 ++nm.channel_transmitted_messages;
                 if (mrec.size_bits >
                     std::numeric_limits<Bits>::max() - nm.total_transmitted_bits) {
