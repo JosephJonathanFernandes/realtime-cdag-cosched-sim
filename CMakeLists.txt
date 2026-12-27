@@ -167,3 +167,21 @@ else()
 endif()
 
 gtest_discover_tests(m6_tests)
+
+add_executable(m7_tests
+    tests/m7_tests.cpp
+)
+
+target_link_libraries(m7_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m7_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m7_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m7_tests)
