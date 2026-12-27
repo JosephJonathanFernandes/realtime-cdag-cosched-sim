@@ -11,6 +11,7 @@ namespace sim {
 struct ReadyTaskRef {
     JobId job_id = 0;
     TaskId task_id = 0;
+    TimeUs job_deadline_us = 0;
     TimeUs ready_time_us = 0;
     std::uint64_t enqueue_seq = 0;
 };
