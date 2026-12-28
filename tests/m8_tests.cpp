@@ -99,9 +99,11 @@ TEST(HybridSchedulerTest, NetworkSchedulerSwitchesAtThreshold) {
     EXPECT_TRUE(net.is_congested());
     EXPECT_EQ(net.select_next_message(0)->job_id, 2u);
 
-    // Now 1 queued < threshold 2 -> unsaturated, picks smaller LMS if competing.
-    EXPECT_FALSE(net.is_congested());
+    // M9 hysteresis: enter=2, exit=max(1, 2/2)=1. After popping 1 message (1 left),
+    // queue remains in the hysteresis band [exit, enter) until drained below exit.
+    EXPECT_TRUE(net.is_congested());
     EXPECT_EQ(net.select_next_message(0)->job_id, 1u);
+    EXPECT_FALSE(net.is_congested());
 }
 
 // ============================================================================
