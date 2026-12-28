@@ -64,7 +64,9 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m5_tests` | Worked Examples 1 & 2, CPF/HLF/EDF-Net, `P1-Backlog` regression test, determinism across all policies | 5 | **Passed** |
 | `m6_tests` | Workload generator validation, determinism, zero-CCR, `LocalityAware` vs. `AlwaysNetwork` | 7 | **Passed** |
 | `m7_tests` | Preemptive execution, branch-adaptive preemption, multi-channel (`q = 2`) concurrent & queued transfers | 5 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **76** | **76/76 Passed** |
+| `m8_tests` | `P2-Hybrid` threshold/hysteresis, `context_switch_us`, `actual_exec_time_us <= WCET`, random c-DAGs, heap scaling | 6 | **Passed** |
+| `m9_tests` | Channel-normalized `P2-Hybrid` hysteresis & dual heaps, preemptive view refresh, analytical isolated-DAG bounds | 6 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **88** | **88/88 Passed** |
 
 ---
 
@@ -134,3 +136,27 @@ All 6 follow-up engineering and research features are implemented and verified (
 4. **Random Multi-Way Nested c-DAGs (`L_RandomCDAG`, [fig13_random_cdag.png](../results/fig13_random_cdag.png)):**
    - All 9 policies completed 2-, 3-, and 4-way nested random c-DAGs cleanly with `0.00%` DMR (`Net Util = 0.559` at `q = 2, CCR = 0.55`); tighter slack or `q = 1` is needed to induce deadline pressure in this sweep.
 5. **Engineering:** GitHub Actions CI added ([ci.yml](../.github/workflows/ci.yml)), and static schedulers + `P1-Core` + `BranchAdaptiveNetworkScheduler` upgraded to `O(log N)` versioned binary heaps with scheduler-local `local_versions_`.
+
+---
+
+## 8. Milestone 9 Extensions (Channel-Normalized Hysteresis, Analytical Bounds & Wilcoxon Stats)
+
+Verified across **88/88 CTest tests** (`17.08 sec`, strict `-Wall -Wextra -Wpedantic -Werror`) and **10,350** paired-seed runs (`46` configs × `25` seeds × `9` policies; `14` figures in `results/`). Paired two-sided tie-corrected **Wilcoxon signed-rank `p`-values** are reported in [summary_report.md](../results/summary_report.md).
+
+1. **Channel-Normalized `P2-Hybrid` with Hysteresis & `O(log N)` Dual Heaps:**
+   - Replaced fixed threshold `4` with `enter_threshold = k * num_channels` and `exit_threshold = max(1, enter / 2)` (default `k = 4`), dual `O(log N)` heaps (`lst_heap_`/`lms_heap_` with `local_versions_` + `edf_heap_`), and preemptive `on_network_state_update` refresh even when all CPU cores are busy.
+   - **Fixed the `H_Channels` (`q = 4`) regression:** `P2-Hybrid` dropped from **`10.80%` (M8 fixed threshold) to `5.13%`**, tying `P1-Core` (`25/25` ties, `p = 1.0`) and beating `B2` (`12.80%`) by **`-7.67 pp ± 2.67 pp` (`21W/3T/1L`, `p = 9.033e-05`)**.
+   - At `q = 1`: `P2-Hybrid` (`97.27%`) ties `B2` (`25/25` ties) and beats `P1-Core` (`99.73%`) by **`-2.47 pp ± 0.50 pp` (`23W/2T/0L`, `p = 2.148e-05`)**.
+   - At `q = 2`: `P2-Hybrid` (`91.93%`) beats `B2` (`92.20%`) and `P1-Core` (`95.80%`, **`-3.87 pp`, `25W/0T/0L`, `p = 1.095e-05`**).
+   - At `I_Preemption` / `J_CtxSwitch` / `K_EarlyExec`: `P2-Hybrid` achieves `40.67%` (`csw=0`), `40.80%` (`csw=5`), `42.00%` (`csw=15`), and `36.80%` (`actual_min_ratio=0.7`, beating `B2` by `-1.20 pp`, `p = 0.02601`). At `csw = 30 us`, `P1-Core` (`45.20%`) slightly edges `P2-Hybrid` (`46.13%`).
+2. **`M_HybridThreshold` Ablation ([fig14_hybrid_threshold.png](../results/fig14_hybrid_threshold.png)):**
+   - At `q = 1`: `k = 1, 2, 4` all hold `97.27%` (matching `B2`); `k = 8` drifts slightly to `97.47%`.
+   - At `q = 4`: `k = 1` → `11.27%`, `k = 2` → `7.53%`, **`k = 4` → `5.13%`**, `k = 8` → `5.13%` (matching `P1-Core`, beating `B2` by `-7.67 pp`, `p = 9.033e-05`).
+   - Thus **`k = 4` per channel** is the empirical knee across both single-channel and 4-channel regimes.
+3. **Stressed Multi-Way Nested Random c-DAGs (`L_RandomCDAG`, [fig13_random_cdag.png](../results/fig13_random_cdag.png)):**
+   - Tightening to `q = 1, CCR = 0.45, slack = 1.25` induced real deadline pressure: `P1-Core` **`11.20%`** (`P1-Backlog` `11.13%`) beats `B5_StaticCAE` (`12.13%`, **`-0.93 pp ± 0.66 pp`, `9W/15T/1L`, `p = 0.02437`**), `B2` (`17.33%`), `B3` (`35.80%`), and `B1` (`37.80%`).
+   - **Honest regression:** In this stressed unsaturated random c-DAG regime (`Net Util ≈ 0.90`), `P2-Hybrid` (`16.80%`) **regresses** vs. `P1-Core` (`+5.60 pp`, `0W/3T/22L`, `p = 3.926e-05`) because transient queue bursts trip hysteresis into job-level EDF.
+   - **Generator note:** Because `generate_random_cdag()` gives all light arms (`b >= 1`) identical execution/message costs and samples `outer_light` from the same RNG stream, `rand_branches = 2, 3, 4` produce identical active workloads (and identical metrics) while testing larger pruned static graphs.
+4. **Isolated Single-DAG Analytical Bounds (`include/sim/schedulability.hpp`, `src/schedulability.cpp`):**
+   - Exact branch-outcome enumeration (budget `<= 4096` combinations; conservative fallback above) computing integer microsecond `len(G)`, `vol_cpu`, `vol_net`, and Graham-style isolated upper bounds `len + ceil((vol_cpu - cp_cpu)/m) + ceil((vol_net - cp_net)/q)`.
+   - Validated in `m9_tests.cpp` against `SimulationEngine::run()` on linear, fork-join, mutually-exclusive diamond, and nested random c-DAGs. Clearly framed as **isolated single-DAG** bounds, not multi-job global schedulability proofs.

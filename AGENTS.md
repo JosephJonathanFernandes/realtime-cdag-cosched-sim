@@ -12,10 +12,10 @@ $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=C:/msys64/ucrt64/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe
 # Build
 cmake --build build
-# Full CTest suite (m1_tests, m2_tests, m3_tests)
+# Full CTest suite (m1_tests..m9_tests, 88 tests total)
 ctest --test-dir build --output-on-failure
 # Standalone strict compiler check (no CMake/GoogleTest needed)
-g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/urgency.cpp src/workload_generator.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/co_schedulers.cpp src/simulation_engine.cpp
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/urgency.cpp src/schedulability.cpp src/workload_generator.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/co_schedulers.cpp src/simulation_engine.cpp
 ```
 
 ## Toolchain Gotchas
@@ -34,6 +34,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/cpu_manager.hpp`, `src/cpu_manager.cpp` | Non-preemptive multi-core allocation, ownership checks, overlap verification |
 | `include/sim/network_manager.hpp`, `src/network_manager.cpp` | Overflow-safe `compute_serialization_time_us()`, pipelined channel manager |
 | `include/sim/urgency.hpp`, `src/urgency.cpp` | Backward-propagated `W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`, `hop_level` |
+| `include/sim/schedulability.hpp`, `src/schedulability.cpp` | Isolated single-DAG analytical bounds (exact branch enumeration `<= 4096`) |
 | `include/sim/workload_generator.hpp`, `src/workload_generator.cpp` | Seeded c-DAG generator (CCR, load, asymmetry, topology) |
 | `src/experiment_runner.cpp` | Paired-seed sweep CLI (`exp_runner.exe`) & Gantt trace exporter |
 | `analysis/analyze_results.py` | Matplotlib/NetworkX plots & empirical `summary_report.md` |
@@ -41,10 +42,10 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/cpu_scheduler.hpp`, `src/fifo_scheduler.cpp` | `ICPUScheduler` interface & `FIFOScheduler` |
 | `include/sim/edf_scheduler.hpp`, `src/edf_scheduler.cpp` | `GlobalEDFScheduler` baseline (5-key tie-breaking) |
 | `include/sim/network_scheduler.hpp`, `src/fifo_network_scheduler.cpp` | `INetworkScheduler` interface & `FIFONetworkScheduler` |
-| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | `O(log N)` baselines (B2–B5), `P1-Core`, `P1-Backlog`, and `P2-Hybrid` |
+| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | `O(log N)` baselines (B2–B5), `P1-Core`, `P1-Backlog`, and channel-normalized hysteresis dual-heap `P2-Hybrid` |
 | `include/sim/simulation_engine.hpp`, `src/simulation_engine.cpp` | Two-Phase timestamp drain engine, job/message/network metrics |
-| `tests/m1_tests.cpp`..`m8_tests.cpp` | GoogleTest suites for M1–M8 (82 tests total) |
-| `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M3 |
+| `tests/m1_tests.cpp`..`m9_tests.cpp` | GoogleTest suites for M1–M9 (88 tests total) |
+| `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M9 |
 
 ## Non-Negotiable Invariants
 

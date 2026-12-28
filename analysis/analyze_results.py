@@ -6,6 +6,7 @@ differences (P1 - B5), writes results/summary_report.md, and generates 6
 Matplotlib/NetworkX figures under results/.
 """
 
+import math
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -56,6 +57,37 @@ def ci95(series: pd.Series) -> float:
     if n <= 1:
         return 0.0
     return float(1.96 * series.std(ddof=1) / np.sqrt(n))
+
+
+def wilcoxon_signed_rank_p(diffs: pd.Series) -> float:
+    """Two-sided paired Wilcoxon signed-rank p-value (normal approx with tie correction)."""
+    nz = np.asarray([float(d) for d in diffs if d != 0.0], dtype=float)
+    n = len(nz)
+    if n == 0:
+        return 1.0
+    abs_d = np.abs(nz)
+    order = np.argsort(abs_d, kind="mergesort")
+    sorted_abs = abs_d[order]
+    ranks = np.empty(n, dtype=float)
+    tie_sum = 0.0
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and sorted_abs[j] == sorted_abs[i]:
+            j += 1
+        avg_rank = 0.5 * ((i + 1) + j)
+        ranks[order[i:j]] = avg_rank
+        t = j - i
+        if t > 1:
+            tie_sum += float(t * t * t - t)
+        i = j
+    w_pos = float(ranks[nz > 0.0].sum())
+    mean_w = 0.25 * n * (n + 1.0)
+    var_w = (n * (n + 1.0) * (2.0 * n + 1.0) - 0.5 * tie_sum) / 24.0
+    if var_w <= 0.0:
+        return 1.0
+    z = (w_pos - mean_w) / math.sqrt(var_w)
+    return float(math.erfc(abs(z) / math.sqrt(2.0)))
 
 
 def plot_sweep(df: pd.DataFrame, sweep: str, x_col: str, xlabel: str,
@@ -166,13 +198,28 @@ def plot_topology(out_path: Path) -> None:
 
 def write_summary(df: pd.DataFrame, out_path: Path) -> None:
     lines = [
-        "# Milestone 6 Empirical Experiment Summary",
+        "# Milestone 9 Empirical Experiment Summary",
         "",
         "> **Methodological Note:** All results below are empirical simulation measurements across",
         "> synthetic paired-seed workloads (not formal schedulability guarantees). `max_obs_tardiness_us`",
-        "> is the maximum observed tardiness, not a proven worst-case bound.",
+        "> is the maximum observed tardiness, not a proven worst-case bound. Paired Wilcoxon signed-rank",
+        "> p-values use a two-sided tie-corrected normal approximation (`p = 1.0` when all paired diffs are 0).",
         "",
     ]
+
+    def append_paired_block(sx_groups, lhs_pol: str, rhs_pol: str, label: str) -> None:
+        lines.append("")
+        lines.append(f"**Paired `{label}` ΔDMR (negative = first better):**")
+        for key_label, sx in sx_groups:
+            a = sx[sx["policy"] == lhs_pol].set_index("seed")["dmr"]
+            b = sx[sx["policy"] == rhs_pol].set_index("seed")["dmr"]
+            delta = (a - b).dropna() * 100.0
+            pval = wilcoxon_signed_rank_p(delta)
+            lines.append(
+                f"- `{key_label}`: {delta.mean():+.2f} pp ± {ci95(delta):.2f} pp "
+                f"(wins={int((delta < 0).sum())}, ties={int((delta == 0).sum())}, "
+                f"losses={int((delta > 0).sum())}, p={pval:.4g})"
+            )
 
     sweep_x = {
         "A_CCR": "target_ccr",
@@ -195,8 +242,10 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         lines.append("")
         lines.append("| " + x_col + " | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Wall (us) |")
         lines.append("| :---: | :--- | :---: | :---: | :---: | :---: |")
+        sx_groups = []
         for xval in sorted(sub[x_col].unique()):
             sx = sub[sub[x_col] == xval]
+            sx_groups.append((f"{x_col}={xval}", sx))
             for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet",
                         "B5_StaticCAE", "P1_Core_a0", "P1_Backlog_a05",
                         "P1_Backlog_a10", "P2_Hybrid"]:
@@ -212,19 +261,34 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     f"| {xval} | {POLICY_LABELS[pol]} | {dmr_m:.2f} ± {dmr_ci:.2f} "
                     f"| {tard_m:.1f} | {nutil:.3f} | {wall:.0f} |"
                 )
-        # Paired per-seed delta: P1_Core - B5_StaticCAE
+        append_paired_block(sx_groups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
+        append_paired_block(sx_groups, "P2_Hybrid", "B2_GEDF_EDFNet", "P2-Hybrid - B2_GEDF_EDFNet")
+        append_paired_block(sx_groups, "P2_Hybrid", "P1_Core_a0", "P2-Hybrid - P1-Core")
         lines.append("")
-        lines.append(f"**Paired `P1-Core - B5_StaticCAE` ΔDMR (negative = P1 better):**")
-        for xval in sorted(sub[x_col].unique()):
-            sx = sub[sub[x_col] == xval]
-            p1 = sx[sx["policy"] == "P1_Core_a0"].set_index("seed")["dmr"]
-            b5 = sx[sx["policy"] == "B5_StaticCAE"].set_index("seed")["dmr"]
-            delta = (p1 - b5).dropna() * 100.0
-            lines.append(
-                f"- `{x_col}={xval}`: {delta.mean():+.2f} pp ± {ci95(delta):.2f} pp "
-                f"(wins={int((delta < 0).sum())}, ties={int((delta == 0).sum())}, "
-                f"losses={int((delta > 0).sum())})"
-            )
+
+    msub = df[df["sweep"] == "M_HybridThreshold"]
+    if not msub.empty:
+        lines.append("## M_HybridThreshold (varying `num_channels`, `hybrid_threshold`)")
+        lines.append("")
+        lines.append("| q | k/ch | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Wall (us) |")
+        lines.append("| :---: | :---: | :--- | :---: | :---: | :---: | :---: |")
+        mgroups = []
+        for qval in sorted(msub["num_channels"].unique()):
+            for thr in sorted(msub[msub["num_channels"] == qval]["hybrid_threshold"].unique()):
+                sx = msub[(msub["num_channels"] == qval) & (msub["hybrid_threshold"] == thr)]
+                mgroups.append((f"q={qval},k={thr}", sx))
+                for pol in ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]:
+                    sp = sx[sx["policy"] == pol]
+                    if sp.empty:
+                        continue
+                    lines.append(
+                        f"| {qval} | {thr} | {POLICY_LABELS[pol]} "
+                        f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
+                        f"| {sp['mean_tardiness_us'].mean():.1f} "
+                        f"| {sp['net_util'].mean():.3f} | {sp['wall_time_us'].mean():.0f} |"
+                    )
+        append_paired_block(mgroups, "P2_Hybrid", "B2_GEDF_EDFNet", "P2-Hybrid - B2_GEDF_EDFNet")
+        append_paired_block(mgroups, "P2_Hybrid", "P1_Core_a0", "P2-Hybrid - P1-Core")
         lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
@@ -288,6 +352,37 @@ def plot_grouped_bar(df: pd.DataFrame, sweep: str, group_col: str, groups,
     plt.close(fig)
 
 
+def plot_hybrid_threshold(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "M_HybridThreshold"]
+    if sub.empty:
+        return
+    qvals = sorted(sub["num_channels"].unique())
+    fig, axes = plt.subplots(1, len(qvals), figsize=(10.2, 4.4), sharey=False)
+    if len(qvals) == 1:
+        axes = [axes]
+    for ax, qval in zip(axes, qvals):
+        sq = sub[sub["num_channels"] == qval]
+        grp = sq[sq["policy"] == "P2_Hybrid"].groupby("hybrid_threshold")["dmr"].agg(["mean", ci95]).reset_index()
+        ax.errorbar(
+            grp["hybrid_threshold"], grp["mean"] * 100.0, yerr=grp["ci95"] * 100.0,
+            label=POLICY_LABELS["P2_Hybrid"], color=COLORS["P2_Hybrid"],
+            marker="o", capsize=3, linewidth=2.2,
+        )
+        for ref_pol, ls in [("B2_GEDF_EDFNet", "--"), ("P1_Core_a0", ":")]:
+            ref_mean = sq[sq["policy"] == ref_pol]["dmr"].mean() * 100.0
+            ax.axhline(ref_mean, color=COLORS[ref_pol], linestyle=ls, linewidth=1.6,
+                       label=f"{POLICY_LABELS[ref_pol]} ({ref_mean:.2f}%)")
+        ax.set_xlabel("Per-Channel Enter Threshold (k / channel)")
+        ax.set_ylabel("Deadline Miss Ratio (%)")
+        ax.set_title(f"P2-Hybrid Threshold Ablation (q = {qval}, CCR=1.5)")
+        ax.set_xticks(sorted(sq["hybrid_threshold"].unique()))
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8, loc="best")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -327,10 +422,11 @@ def main() -> None:
                "DMR vs. Early Task Completion (Actual <= WCET, CCR=0.40)",
                res_dir / "fig12_early_exec.png")
     plot_sweep(df, "L_RandomCDAG", "rand_branches", "Outer Multi-Way Branch Count",
-               "DMR on Nested Multi-Way Random c-DAGs (q=2, CCR=0.55)",
+               "DMR on Stressed Nested Multi-Way Random c-DAGs (q=1, CCR=0.45, slack=1.25)",
                res_dir / "fig13_random_cdag.png")
+    plot_hybrid_threshold(df, res_dir / "fig14_hybrid_threshold.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 13 figures and results/summary_report.md.")
+    print("Generated 14 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

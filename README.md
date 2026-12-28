@@ -15,7 +15,8 @@ Discrete-event C++17 simulator for investigating real-time co-scheduling and bra
 - [x] **Milestone 4:** Conditional DAGs, conjunctive guard predicates, causal/OR-group validation, `ConditionalBranchManager`, pre-sampled paired-seed outcomes, AND/OR joins, deferred correlated edges, branch pruning, and 9 GoogleTest correctness tests.
 - [x] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`), worked-example verification tests, baseline schedulers (B2–B5), `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
 - [x] **Milestone 6:** Seeded conditional DAG workload generator, paired-seed experiment CLI runner (`exp_runner`), Python/Matplotlib/NetworkX analysis pipeline (`analysis/analyze_results.py`), 10 figures, and empirical summary report.
-- [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, `P2-Hybrid` congestion-adaptive co-scheduler, `O(log N)` versioned heaps, multi-way nested random c-DAG generator, GitHub Actions CI, 13 figures, **82 GoogleTests**, and [Technical Report](docs/TECHNICAL_REPORT.md).
+- [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, `P2-Hybrid` congestion-adaptive co-scheduler, `O(log N)` versioned heaps, multi-way nested random c-DAG generator, GitHub Actions CI, and [Technical Report](docs/TECHNICAL_REPORT.md).
+- [x] **Milestone 9:** Channel-normalized `P2-Hybrid` with hysteresis & `O(log N)` dual heaps, preemptive network-view refresh, isolated single-DAG analytical response-time bounds (`schedulability.hpp/.cpp`), `M_HybridThreshold` ablation, stressed `L_RandomCDAG`, paired Wilcoxon signed-rank `p`-values, **14 figures**, **10,350** simulation runs, and **88 GoogleTests**.
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
@@ -36,6 +37,6 @@ python analysis\analyze_results.py
 
 ## Documentation
 
-- [Technical Report (Phase 10 Synthesis)](docs/TECHNICAL_REPORT.md)
-- [Specification Notes (M1–M7 Decisions)](docs/SPEC_NOTES.md)
-- [Empirical Experiment Summary (Sweeps A–I)](results/summary_report.md)
+- [Technical Report (Phase 10 + M9 Synthesis)](docs/TECHNICAL_REPORT.md)
+- [Specification Notes (M1–M9 Decisions)](docs/SPEC_NOTES.md)
+- [Empirical Experiment Summary (Sweeps A–M, Wilcoxon p-values)](results/summary_report.md)

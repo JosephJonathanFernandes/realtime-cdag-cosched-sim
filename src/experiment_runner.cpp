@@ -33,6 +33,7 @@ struct SweepPoint {
     double actual_exec_ratio_min = 1.0;  // 1.0 = always run at full WCET
     bool random_cdag = false;
     std::uint32_t rand_branches = 3;
+    std::size_t hybrid_threshold = 4;
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -74,7 +75,7 @@ struct PolicyBundle {
     std::unique_ptr<INetworkScheduler> net;
 };
 
-PolicyBundle make_policy(const std::string& name) {
+PolicyBundle make_policy(const std::string& name, std::size_t hybrid_threshold = 4) {
     PolicyBundle b;
     b.name = name;
     if (name == "B1_GEDF_FIFO") {
@@ -106,8 +107,8 @@ PolicyBundle make_policy(const std::string& name) {
         b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
     } else if (name == "P2_Hybrid") {
         b.shared = std::make_unique<BranchAdaptiveSharedState>();
-        b.cpu = std::make_unique<HybridCongestionCPUScheduler>(4, b.shared.get());
-        b.net = std::make_unique<HybridCongestionNetworkScheduler>(4, b.shared.get());
+        b.cpu = std::make_unique<HybridCongestionCPUScheduler>(hybrid_threshold, b.shared.get());
+        b.net = std::make_unique<HybridCongestionNetworkScheduler>(hybrid_threshold, b.shared.get());
     } else {
         throw std::invalid_argument("Unknown policy: " + name);
     }
@@ -298,13 +299,24 @@ int main(int argc, char* argv[]) {
         points.push_back({"K_EarlyExec", c, CommMode::AlwaysNetwork,
                           ExecMode::NonPreemptive, 1, false, 0, min_r, false, 3});
     }
-    // Sweep L: Parameterized Random Multi-Way Nested c-DAGs (2, 3, 4 branches)
+    // Sweep L: Parameterized Random Multi-Way Nested c-DAGs (2, 3, 4 branches) — stressed
     for (std::uint32_t nb : {2u, 3u, 4u}) {
         WorkloadConfig c = base_cfg();
-        c.target_ccr = 0.55;
-        c.deadline_slack_factor = 1.45;
+        c.target_utilization = 0.85;
+        c.target_ccr = 0.45;
+        c.deadline_slack_factor = 1.25;
         points.push_back({"L_RandomCDAG", c, CommMode::AlwaysNetwork,
-                          ExecMode::NonPreemptive, 2, false, 0, 1.0, true, nb});
+                          ExecMode::NonPreemptive, 1, false, 0, 1.0, true, nb, 4});
+    }
+    // Sweep M: P2-Hybrid per-channel congestion threshold ablation (q = 1, 4)
+    for (std::uint32_t q : {1u, 4u}) {
+        for (std::size_t thr : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{8}}) {
+            WorkloadConfig c = base_cfg();
+            c.target_ccr = 1.5;
+            c.deadline_slack_factor = 1.25;
+            points.push_back({"M_HybridThreshold", c, CommMode::AlwaysNetwork,
+                              ExecMode::NonPreemptive, q, false, 0, 1.0, false, 3, thr});
+        }
     }
 
     std::ofstream out(out_csv);
@@ -312,7 +324,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,policy,"
+    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
@@ -351,7 +363,7 @@ int main(int argc, char* argv[]) {
             }
 
             for (const std::string& pol_name : policies) {
-                PolicyBundle pb = make_policy(pol_name);
+                PolicyBundle pb = make_policy(pol_name, sp.hybrid_threshold);
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
                                      sp.cfg.bandwidth_bps, *pb.net, sp.num_channels);
                 eng.set_comm_mode(sp.comm_mode);
@@ -402,6 +414,7 @@ int main(int argc, char* argv[]) {
                     << sp.context_switch_us << ","
                     << sp.actual_exec_ratio_min << ","
                     << sp.rand_branches << ","
+                    << sp.hybrid_threshold << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","

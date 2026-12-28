@@ -110,3 +110,18 @@ Explicitly deferred to later milestones:
 - **Context-Switch Overhead (`context_switch_us >= 0`):** On preemption, the victim is truncated at `now_us`, and the preempting task occupies `[now_us, now_us + context_switch_us + remaining_exec_us)`. The task cannot be preempted while inside its context-switch window (`now_us <= work_start_on_core[c]`).
 - **Early Execution (`actual_exec_time_us`):** Optional per-task actual duration constrained to `[1, exec_time_us]`. Schedulers and `compute_dag_urgency()` strictly observe `exec_time_us` (WCET) only.
 - **`O(log N)` Versioned Heaps:** All static schedulers (B2–B5), `P1-Core` (`alpha == 0`), and `BranchAdaptiveNetworkScheduler` use `std::priority_queue` with scheduler-local `local_versions_` lazy invalidation (preventing shared-state version clobbering between CPU and network instances).
+
+## 10. Milestone 9 Extensions (Channel-Normalized Hysteresis, Analytical Bounds & Wilcoxon Stats)
+
+- **Channel-Normalized `P2-Hybrid` with Hysteresis:**
+  `HybridCongestionCPUScheduler` and `HybridCongestionNetworkScheduler` interpret the constructor parameter as `per_channel_threshold` (`k`, default `4`):
+  - `enter_threshold = k * max(1, num_channels)`
+  - `exit_threshold = (k == 0) ? 0 : max(1, enter_threshold / 2)`
+  - Enters congested (job-level EDF) mode when `q_len >= enter_threshold` and exits back to dynamic `LST^dyn` / `LMS^dyn` only when `q_len < exit_threshold` (preventing mode thrashing inside `[exit, enter)`).
+  - Both schedulers use dual `O(log N)` priority queues (`lst_heap_`/`lms_heap_` with scheduler-local `local_versions_` + `edf_heap_`).
+- **Preemptive Network-View Refresh & Channel Config Hook:**
+  `INetworkScheduler::on_network_config(num_channels)` notifies network schedulers of `q` at run start. `NetworkBacklogView::num_channels` carries `q` to CPU schedulers, and Phase 2 refreshes `on_network_state_update()` whenever `scheduler_.has_ready_tasks() && (cpu.has_idle_core() || exec_mode_ == ExecMode::Preemptive)`.
+- **Analytical Isolated-DAG Bounds (`schedulability.hpp` / `schedulability.cpp`):**
+  Computes overflow-safe integer microsecond isolated single-DAG lower (`len(G)`) and Graham-style upper bounds (`len + ceil(max(0, vol_cpu - cp_cpu) / m) + ceil(max(0, vol_net - cp_net) / q)`). Uses exact branch-outcome enumeration up to `4096` combinations (conservative all-active fallback above). Strictly single-DAG isolated bounds, not multi-job global schedulability proofs.
+- **Paired Non-Parametric Statistics (`analysis/analyze_results.py`):**
+  Reports two-sided tie-corrected paired Wilcoxon signed-rank `p`-values (`p = 1.0` when all paired differences are `0`) alongside `ΔDMR ± 95% CI` and `W/T/L` counts.
