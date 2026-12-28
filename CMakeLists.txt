@@ -12,6 +12,7 @@ add_library(sim_core STATIC
     src/cpu_manager.cpp
     src/network_manager.cpp
     src/urgency.cpp
+    src/schedulability.cpp
     src/workload_generator.cpp
     src/fifo_scheduler.cpp
     src/fifo_network_scheduler.cpp
@@ -203,3 +204,21 @@ else()
 endif()
 
 gtest_discover_tests(m8_tests)
+
+add_executable(m9_tests
+    tests/m9_tests.cpp
+)
+
+target_link_libraries(m9_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m9_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m9_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m9_tests)
