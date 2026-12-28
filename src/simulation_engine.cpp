@@ -153,6 +153,7 @@ SimulationResult SimulationEngine::run() {
         net = std::make_unique<NetworkResourceManager>(num_channels_,
                                                        network_bandwidth_bps_);
         net_scheduler_->reset();
+        net_scheduler_->on_network_config(num_channels_);
     }
 
     std::map<std::pair<JobId, TaskId>, std::size_t> remaining_deps;
@@ -609,9 +610,11 @@ SimulationResult SimulationEngine::run() {
         }
 
         // Phase 2: Dispatch ready CPU tasks and ready network messages.
-        if (network_enabled_ && cpu.has_idle_core() && scheduler_.has_ready_tasks()) {
+        if (network_enabled_ && scheduler_.has_ready_tasks() &&
+            (cpu.has_idle_core() || exec_mode_ == ExecMode::Preemptive)) {
             NetworkBacklogView view;
             view.channel_residual_us = net->min_channel_residual_us(now_us);
+            view.num_channels = num_channels_;
             for (const ReadyMessageRef& qm : net_scheduler_->pending_messages()) {
                 const TimeUs t_ser = compute_serialization_time_us(
                     qm.size_bits, network_bandwidth_bps_);

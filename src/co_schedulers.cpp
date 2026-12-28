@@ -604,14 +604,54 @@ std::optional<ReadyMessageRef> BranchAdaptiveNetworkScheduler::select_next_messa
 }
 
 // ============================================================================
-// P2-Hybrid: Congestion-Adaptive Hybrid Co-Scheduler
+// P2-Hybrid: Channel-Normalized Congestion-Adaptive Hybrid Co-Scheduler
 // ============================================================================
 
+bool HybridCongestionCPUScheduler::LstGreater::operator()(const LstEntry& a,
+                                                          const LstEntry& b) const {
+    if (a.lst != b.lst) {
+        return a.lst > b.lst;  // Smaller LST first.
+    }
+    return task_tie_break_less(b.task, a.task);
+}
+
+bool HybridCongestionCPUScheduler::EdfGreater::operator()(const EdfEntry& a,
+                                                          const EdfEntry& b) const {
+    if (a.task.job_deadline_us != b.task.job_deadline_us) {
+        return a.task.job_deadline_us > b.task.job_deadline_us;
+    }
+    return task_tie_break_less(b.task, a.task);
+}
+
 HybridCongestionCPUScheduler::HybridCongestionCPUScheduler(
-    std::size_t congestion_threshold,
+    std::size_t per_channel_threshold,
     BranchAdaptiveSharedState* shared)
-    : threshold_(congestion_threshold),
+    : per_channel_threshold_(per_channel_threshold),
+      congested_(per_channel_threshold == 0),
       state_(shared ? shared : &owned_state_) {}
+
+std::size_t HybridCongestionCPUScheduler::enter_threshold() const {
+    return per_channel_threshold_ *
+           static_cast<std::size_t>(num_channels_ > 0 ? num_channels_ : 1u);
+}
+
+std::size_t HybridCongestionCPUScheduler::exit_threshold() const {
+    if (per_channel_threshold_ == 0) {
+        return 0;
+    }
+    const std::size_t half = enter_threshold() / 2;
+    return half > 0 ? half : 1;
+}
+
+void HybridCongestionCPUScheduler::update_congestion_state(std::size_t q_len) {
+    if (per_channel_threshold_ == 0) {
+        congested_ = true;
+    } else if (!congested_ && q_len >= enter_threshold()) {
+        congested_ = true;
+    } else if (congested_ && q_len < exit_threshold()) {
+        congested_ = false;
+    }
+}
 
 void HybridCongestionCPUScheduler::reset() {
     if (state_ == &owned_state_) {
@@ -619,8 +659,13 @@ void HybridCongestionCPUScheduler::reset() {
     } else {
         state_->reset();
     }
+    num_channels_ = 1;
     queued_net_count_ = 0;
-    ready_.clear();
+    congested_ = (per_channel_threshold_ == 0);
+    lst_heap_ = {};
+    edf_heap_ = {};
+    local_versions_.clear();
+    active_tasks_.clear();
 }
 
 void HybridCongestionCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -634,58 +679,151 @@ void HybridCongestionCPUScheduler::on_branch_resolved(
     const std::set<TaskId>& pruned_tasks,
     CommMode cm) {
     state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+    const std::uint64_t ver = ++local_versions_[job_id];
+    const DAGUrgencyTable& tbl = state_->table(job_id);
+    for (const auto& kv : active_tasks_) {
+        const ReadyTaskRef& t = kv.second;
+        if (t.job_id != job_id) {
+            continue;
+        }
+        const auto tit = tbl.tasks.find(t.task_id);
+        if (tit != tbl.tasks.end()) {
+            lst_heap_.push(LstEntry{tit->second.lst_us, ver, t});
+        }
+    }
 }
 
 void HybridCongestionCPUScheduler::on_network_state_update(
     const NetworkBacklogView& view) {
+    num_channels_ = (view.num_channels > 0) ? view.num_channels : 1u;
     queued_net_count_ = view.queued_messages.size();
+    update_congestion_state(queued_net_count_);
 }
 
 const DAGUrgencyTable& HybridCongestionCPUScheduler::table_for(JobId job_id) const {
     return state_->table(job_id);
 }
 
-void HybridCongestionCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
-    ready_.push_back(task);
+void HybridCongestionCPUScheduler::discard_stale_lst_top() {
+    while (!lst_heap_.empty()) {
+        const LstEntry& top = lst_heap_.top();
+        const auto vit = local_versions_.find(top.task.job_id);
+        const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+        if (active_tasks_.find({top.task.job_id, top.task.task_id}) ==
+                active_tasks_.end() ||
+            top.version != cur_ver) {
+            lst_heap_.pop();
+        } else {
+            break;
+        }
+    }
 }
 
-bool HybridCongestionCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+void HybridCongestionCPUScheduler::discard_stale_edf_top() {
+    while (!edf_heap_.empty()) {
+        const EdfEntry& top = edf_heap_.top();
+        if (active_tasks_.find({top.task.job_id, top.task.task_id}) ==
+            active_tasks_.end()) {
+            edf_heap_.pop();
+        } else {
+            break;
+        }
+    }
+}
+
+void HybridCongestionCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    const TimeUs lst = table_for(task.job_id).tasks.at(task.task_id).lst_us;
+    const auto vit = local_versions_.find(task.job_id);
+    const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+    active_tasks_[{task.job_id, task.task_id}] = task;
+    lst_heap_.push(LstEntry{lst, cur_ver, task});
+    edf_heap_.push(EdfEntry{task});
+}
+
+bool HybridCongestionCPUScheduler::has_ready_tasks() const {
+    return !active_tasks_.empty();
+}
 
 std::optional<ReadyTaskRef> HybridCongestionCPUScheduler::select_next_task(
     TimeUs /*now_us*/) {
-    if (is_congested()) {
-        return pop_best(ready_, [](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-            if (a.job_deadline_us != b.job_deadline_us) {
-                return a.job_deadline_us < b.job_deadline_us;
-            }
-            return task_tie_break_less(a, b);
-        });
+    if (active_tasks_.empty()) {
+        return std::nullopt;
     }
-    return pop_best(ready_, [this](const ReadyTaskRef& a, const ReadyTaskRef& b) {
-        const TimeUs la = table_for(a.job_id).tasks.at(a.task_id).lst_us;
-        const TimeUs lb = table_for(b.job_id).tasks.at(b.task_id).lst_us;
-        if (la != lb) {
-            return la < lb;
+    if (congested_) {
+        discard_stale_edf_top();
+        if (edf_heap_.empty()) {
+            return std::nullopt;
         }
-        return task_tie_break_less(a, b);
-    });
+        const ReadyTaskRef next = edf_heap_.top().task;
+        edf_heap_.pop();
+        active_tasks_.erase({next.job_id, next.task_id});
+        return next;
+    }
+    discard_stale_lst_top();
+    if (lst_heap_.empty()) {
+        return std::nullopt;
+    }
+    const ReadyTaskRef next = lst_heap_.top().task;
+    lst_heap_.pop();
+    active_tasks_.erase({next.job_id, next.task_id});
+    return next;
 }
 
 bool HybridCongestionCPUScheduler::is_higher_priority(
     const ReadyTaskRef& candidate,
     const ReadyTaskRef& running) const {
-    if (is_congested()) {
+    if (congested_) {
         return candidate.job_deadline_us < running.job_deadline_us;
     }
     return table_for(candidate.job_id).tasks.at(candidate.task_id).lst_us <
            table_for(running.job_id).tasks.at(running.task_id).lst_us;
 }
 
+bool HybridCongestionNetworkScheduler::LmsGreater::operator()(const LmsEntry& a,
+                                                              const LmsEntry& b) const {
+    if (a.lms != b.lms) {
+        return a.lms > b.lms;  // Smaller LMS first.
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
+
+bool HybridCongestionNetworkScheduler::EdfGreater::operator()(const EdfEntry& a,
+                                                              const EdfEntry& b) const {
+    if (a.msg.job_deadline_us != b.msg.job_deadline_us) {
+        return a.msg.job_deadline_us > b.msg.job_deadline_us;
+    }
+    return msg_tie_break_less(b.msg, a.msg);
+}
+
 HybridCongestionNetworkScheduler::HybridCongestionNetworkScheduler(
-    std::size_t congestion_threshold,
+    std::size_t per_channel_threshold,
     BranchAdaptiveSharedState* shared)
-    : threshold_(congestion_threshold),
+    : per_channel_threshold_(per_channel_threshold),
+      congested_(per_channel_threshold == 0),
       state_(shared ? shared : &owned_state_) {}
+
+std::size_t HybridCongestionNetworkScheduler::enter_threshold() const {
+    return per_channel_threshold_ *
+           static_cast<std::size_t>(num_channels_ > 0 ? num_channels_ : 1u);
+}
+
+std::size_t HybridCongestionNetworkScheduler::exit_threshold() const {
+    if (per_channel_threshold_ == 0) {
+        return 0;
+    }
+    const std::size_t half = enter_threshold() / 2;
+    return half > 0 ? half : 1;
+}
+
+void HybridCongestionNetworkScheduler::update_congestion_state(std::size_t q_len) {
+    if (per_channel_threshold_ == 0) {
+        congested_ = true;
+    } else if (!congested_ && q_len >= enter_threshold()) {
+        congested_ = true;
+    } else if (congested_ && q_len < exit_threshold()) {
+        congested_ = false;
+    }
+}
 
 void HybridCongestionNetworkScheduler::reset() {
     if (state_ == &owned_state_) {
@@ -693,7 +831,17 @@ void HybridCongestionNetworkScheduler::reset() {
     } else {
         state_->reset();
     }
+    num_channels_ = 1;
+    congested_ = (per_channel_threshold_ == 0);
+    lms_heap_ = {};
+    edf_heap_ = {};
+    local_versions_.clear();
     active_.clear();
+}
+
+void HybridCongestionNetworkScheduler::on_network_config(std::uint32_t num_channels) {
+    num_channels_ = (num_channels > 0) ? num_channels : 1u;
+    update_congestion_state(active_.size());
 }
 
 void HybridCongestionNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
@@ -707,14 +855,57 @@ void HybridCongestionNetworkScheduler::on_branch_resolved(
     const std::set<TaskId>& pruned_tasks,
     CommMode cm) {
     state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+    const std::uint64_t ver = ++local_versions_[job_id];
+    const DAGUrgencyTable& tbl = state_->table(job_id);
+    for (const auto& kv : active_) {
+        const ReadyMessageRef& m = kv.second;
+        if (m.job_id != job_id) {
+            continue;
+        }
+        const auto eit = tbl.edges.find({m.src_task_id, m.dst_task_id});
+        if (eit != tbl.edges.end()) {
+            lms_heap_.push(LmsEntry{eit->second.lms_us, ver, m});
+        }
+    }
 }
 
 const DAGUrgencyTable& HybridCongestionNetworkScheduler::table_for(JobId job_id) const {
     return state_->table(job_id);
 }
 
+void HybridCongestionNetworkScheduler::discard_stale_lms_top() {
+    while (!lms_heap_.empty()) {
+        const LmsEntry& top = lms_heap_.top();
+        const auto vit = local_versions_.find(top.msg.job_id);
+        const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
+        if (active_.find(msg_key(top.msg)) == active_.end() || top.version != cur_ver) {
+            lms_heap_.pop();
+        } else {
+            break;
+        }
+    }
+}
+
+void HybridCongestionNetworkScheduler::discard_stale_edf_top() {
+    while (!edf_heap_.empty()) {
+        const EdfEntry& top = edf_heap_.top();
+        if (active_.find(msg_key(top.msg)) == active_.end()) {
+            edf_heap_.pop();
+        } else {
+            break;
+        }
+    }
+}
+
 void HybridCongestionNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
+    const TimeUs lms =
+        table_for(msg.job_id).edges.at({msg.src_task_id, msg.dst_task_id}).lms_us;
+    const auto vit = local_versions_.find(msg.job_id);
+    const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
     active_[msg_key(msg)] = msg;
+    lms_heap_.push(LmsEntry{lms, cur_ver, msg});
+    edf_heap_.push(EdfEntry{msg});
+    update_congestion_state(active_.size());
 }
 
 bool HybridCongestionNetworkScheduler::has_ready_messages() const {
@@ -730,37 +921,25 @@ std::optional<ReadyMessageRef> HybridCongestionNetworkScheduler::select_next_mes
     if (active_.empty()) {
         return std::nullopt;
     }
-    auto best_it = active_.begin();
-    const bool congested = is_congested();
-    for (auto it = std::next(active_.begin()); it != active_.end(); ++it) {
-        bool better = false;
-        if (congested) {
-            if (it->second.job_deadline_us != best_it->second.job_deadline_us) {
-                better = it->second.job_deadline_us < best_it->second.job_deadline_us;
-            } else {
-                better = msg_tie_break_less(it->second, best_it->second);
-            }
-        } else {
-            const TimeUs la =
-                table_for(it->second.job_id)
-                    .edges.at({it->second.src_task_id, it->second.dst_task_id})
-                    .lms_us;
-            const TimeUs lb =
-                table_for(best_it->second.job_id)
-                    .edges.at({best_it->second.src_task_id, best_it->second.dst_task_id})
-                    .lms_us;
-            if (la != lb) {
-                better = la < lb;
-            } else {
-                better = msg_tie_break_less(it->second, best_it->second);
-            }
+    update_congestion_state(active_.size());
+    ReadyMessageRef chosen;
+    if (congested_) {
+        discard_stale_edf_top();
+        if (edf_heap_.empty()) {
+            return std::nullopt;
         }
-        if (better) {
-            best_it = it;
+        chosen = edf_heap_.top().msg;
+        edf_heap_.pop();
+    } else {
+        discard_stale_lms_top();
+        if (lms_heap_.empty()) {
+            return std::nullopt;
         }
+        chosen = lms_heap_.top().msg;
+        lms_heap_.pop();
     }
-    ReadyMessageRef chosen = best_it->second;
-    active_.erase(best_it);
+    active_.erase(msg_key(chosen));
+    update_congestion_state(active_.size());
     return chosen;
 }
 

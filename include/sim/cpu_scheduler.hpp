@@ -30,6 +30,7 @@ struct QueuedMessageInfo {
 
 struct NetworkBacklogView {
     TimeUs channel_residual_us = 0;
+    std::uint32_t num_channels = 1;
     std::vector<QueuedMessageInfo> queued_messages;
 };
 

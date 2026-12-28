@@ -276,17 +276,21 @@ private:
     std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef> active_;
 };
 
-// P2-Hybrid: Congestion-Adaptive Co-Scheduler.
-// Switches between branch-adaptive LST^dyn / LMS^dyn (when network queue < threshold)
-// and job-level absolute deadline d_k (when network queue >= threshold) to combine
-// unsaturated P1-Core gains with saturated B2 stability.
+// P2-Hybrid: Channel-Normalized Congestion-Adaptive Co-Scheduler with Hysteresis
+// and O(log N) dual heaps.
+// Switches between branch-adaptive LST^dyn / LMS^dyn (unsaturated) and job-level
+// absolute deadline d_k (congested), using:
+//   enter_threshold = per_channel_threshold * max(1, num_channels)
+//   exit_threshold  = (per_channel_threshold == 0) ? 0 : max(1, enter_threshold / 2)
 class HybridCongestionCPUScheduler : public ICPUScheduler {
 public:
-    explicit HybridCongestionCPUScheduler(std::size_t congestion_threshold = 4,
+    explicit HybridCongestionCPUScheduler(std::size_t per_channel_threshold = 4,
                                           BranchAdaptiveSharedState* shared = nullptr);
 
-    std::size_t congestion_threshold() const { return threshold_; }
-    bool is_congested() const { return queued_net_count_ >= threshold_; }
+    std::size_t enter_threshold() const;
+    std::size_t exit_threshold() const;
+    std::size_t congestion_threshold() const { return enter_threshold(); }
+    bool is_congested() const { return congested_; }
 
     void reset() override;
     void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
@@ -306,24 +310,49 @@ public:
                             const ReadyTaskRef& running) const override;
 
 private:
+    struct LstEntry {
+        TimeUs lst = 0;
+        std::uint64_t version = 0;
+        ReadyTaskRef task;
+    };
+    struct LstGreater {
+        bool operator()(const LstEntry& a, const LstEntry& b) const;
+    };
+    struct EdfEntry {
+        ReadyTaskRef task;
+    };
+    struct EdfGreater {
+        bool operator()(const EdfEntry& a, const EdfEntry& b) const;
+    };
     const DAGUrgencyTable& table_for(JobId job_id) const;
+    void update_congestion_state(std::size_t q_len);
+    void discard_stale_lst_top();
+    void discard_stale_edf_top();
 
-    std::size_t threshold_ = 4;
+    std::size_t per_channel_threshold_ = 4;
+    std::uint32_t num_channels_ = 1;
     std::size_t queued_net_count_ = 0;
+    bool congested_ = false;
     BranchAdaptiveSharedState owned_state_;
     BranchAdaptiveSharedState* state_ = nullptr;
-    std::vector<ReadyTaskRef> ready_;
+    std::priority_queue<LstEntry, std::vector<LstEntry>, LstGreater> lst_heap_;
+    std::priority_queue<EdfEntry, std::vector<EdfEntry>, EdfGreater> edf_heap_;
+    std::map<JobId, std::uint64_t> local_versions_;
+    std::map<std::pair<JobId, TaskId>, ReadyTaskRef> active_tasks_;
 };
 
 class HybridCongestionNetworkScheduler : public INetworkScheduler {
 public:
-    explicit HybridCongestionNetworkScheduler(std::size_t congestion_threshold = 4,
+    explicit HybridCongestionNetworkScheduler(std::size_t per_channel_threshold = 4,
                                               BranchAdaptiveSharedState* shared = nullptr);
 
-    std::size_t congestion_threshold() const { return threshold_; }
-    bool is_congested() const { return active_.size() >= threshold_; }
+    std::size_t enter_threshold() const;
+    std::size_t exit_threshold() const;
+    std::size_t congestion_threshold() const { return enter_threshold(); }
+    bool is_congested() const { return congested_; }
 
     void reset() override;
+    void on_network_config(std::uint32_t num_channels) override;
     void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
                            CommMode comm_mode = CommMode::AlwaysNetwork) override;
     void on_branch_resolved(
@@ -339,11 +368,33 @@ public:
     std::vector<ReadyMessageRef> pending_messages() const override;
 
 private:
+    struct LmsEntry {
+        TimeUs lms = 0;
+        std::uint64_t version = 0;
+        ReadyMessageRef msg;
+    };
+    struct LmsGreater {
+        bool operator()(const LmsEntry& a, const LmsEntry& b) const;
+    };
+    struct EdfEntry {
+        ReadyMessageRef msg;
+    };
+    struct EdfGreater {
+        bool operator()(const EdfEntry& a, const EdfEntry& b) const;
+    };
     const DAGUrgencyTable& table_for(JobId job_id) const;
+    void update_congestion_state(std::size_t q_len);
+    void discard_stale_lms_top();
+    void discard_stale_edf_top();
 
-    std::size_t threshold_ = 4;
+    std::size_t per_channel_threshold_ = 4;
+    std::uint32_t num_channels_ = 1;
+    bool congested_ = false;
     BranchAdaptiveSharedState owned_state_;
     BranchAdaptiveSharedState* state_ = nullptr;
+    std::priority_queue<LmsEntry, std::vector<LmsEntry>, LmsGreater> lms_heap_;
+    std::priority_queue<EdfEntry, std::vector<EdfEntry>, EdfGreater> edf_heap_;
+    std::map<JobId, std::uint64_t> local_versions_;
     std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef> active_;
 };
 

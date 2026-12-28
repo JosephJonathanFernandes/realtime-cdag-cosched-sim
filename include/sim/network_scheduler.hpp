@@ -29,6 +29,7 @@ public:
     virtual ~INetworkScheduler() = default;
 
     virtual void reset() = 0;
+    virtual void on_network_config(std::uint32_t /*num_channels*/) {}
     virtual void on_job_registered(const DAG& /*dag*/, BitsPerSec /*bandwidth_bps*/,
                                    CommMode /*comm_mode*/ = CommMode::AlwaysNetwork) {}
     virtual void on_branch_resolved(
