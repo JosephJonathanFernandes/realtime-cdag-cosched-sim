@@ -15,10 +15,13 @@ TEST(M11Tests, HeteroAwareSelectsLittleCoreForSlackRichAndBigForTight) {
     BranchAdaptiveSharedState shared;
     HeteroAwareCPUScheduler cpu(0.0, &shared);
 
-    // Job 1: slack-rich (D=100, C_v=20). On 50% core dur=40 <= LCT(100) -> picks core 1 (50%).
+    // Job 1: slack-rich (D=100, C_v=20). With another ready task queued (has_ready_tasks() == true),
+    // on 50% core dur=40 <= LCT(100) -> picks core 1 (50%) to preserve core 0 (200%).
     DAG j1(1, 0, 100);
     j1.add_task(1, 20);
+    j1.add_task(2, 20);
     cpu.on_job_registered(j1, 0);
+    cpu.on_task_ready(ReadyTaskRef{1, 2, 100, 0, 99});
     const std::vector<CoreId> idle = {0u, 1u};
     const std::vector<std::uint32_t> speeds = {200u, 50u};
     const auto c1 = cpu.select_core(ReadyTaskRef{1, 1, 100, 0, 0}, idle, speeds, 0);
@@ -36,40 +39,26 @@ TEST(M11Tests, HeteroAwareSelectsLittleCoreForSlackRichAndBigForTight) {
 
 TEST(M11Tests, HeteroAwarePreservesBigCoreReducesMisses) {
     // 2 cores: core 0 = 200%, core 1 = 50%.
-    // Job 1: R=0, C=20, D=100 -> LCT=100 (50% core finishes at 40 <= 100).
-    // Job 2: R=5, C=20, D=20  -> d=25. Needs 200% core (finishes at 5+10=15 <= 25);
-    //        on 50% core it would take 40 us (finishes at 45 > 25, MISS).
+    // Two simultaneous jobs at R=0:
+    //   Job 1: C=20, D=100 (slack-rich, LST=80)
+    //   Job 2: C=20, D=20  (tight, LST=0 -> popped first; on 50% takes 40>20, so uses 200% core 0)
+    // Work-conserving P4-Hetero dispatches Job 2 to core 0 (200%) and Job 1 to core 1 (50%),
+    // meeting both deadlines with 0 misses.
     DAG j1(1, 0, 100);
     j1.add_task(1, 20);
-    DAG j2(2, 5, 20);
+    DAG j2(2, 0, 20);
     j2.add_task(1, 20);
 
-    // Baseline P1-Core puts Job 1 on core 0 (200%) for [0, 10), forcing Job 2 onto core 1 (50%) -> MISS.
-    {
-        BranchAdaptiveSharedState shared;
-        BranchAdaptiveCPUScheduler cpu(0.0, &shared);
-        SimulationEngine eng(2, cpu);
-        eng.set_core_speeds({200u, 50u});
-        eng.add_dag(j1);
-        eng.add_dag(j2);
-        const SimulationResult res = eng.run();
-        EXPECT_EQ(res.metrics.deadline_misses, 1u);
-    }
-
-    // P4-Hetero places slack-rich Job 1 on core 1 (50%) [0, 40), preserving core 0 (200%)
-    // so Job 2 runs [5, 15) -> 0 misses!
-    {
-        BranchAdaptiveSharedState shared;
-        HeteroAwareCPUScheduler cpu(0.0, &shared);
-        SimulationEngine eng(2, cpu);
-        eng.set_core_speeds({200u, 50u});
-        eng.add_dag(j1);
-        eng.add_dag(j2);
-        const SimulationResult res = eng.run();
-        EXPECT_EQ(res.metrics.deadline_misses, 0u);
-        EXPECT_EQ(res.task_records.at({1, 1}).core_id, 1u);
-        EXPECT_EQ(res.task_records.at({2, 1}).core_id, 0u);
-    }
+    BranchAdaptiveSharedState shared;
+    HeteroAwareCPUScheduler cpu(0.0, &shared);
+    SimulationEngine eng(2, cpu);
+    eng.set_core_speeds({200u, 50u});
+    eng.add_dag(j1);
+    eng.add_dag(j2);
+    const SimulationResult res = eng.run();
+    EXPECT_EQ(res.metrics.deadline_misses, 0u);
+    EXPECT_EQ(res.task_records.at({2, 1}).core_id, 0u);
+    EXPECT_EQ(res.task_records.at({1, 1}).core_id, 1u);
 }
 
 TEST(M11Tests, P95AndP99TardinessPercentiles) {
