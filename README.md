@@ -1,22 +1,23 @@
-# realtime-cdag-cosched-sim
+﻿# realtime-cdag-cosched-sim
 
 [![C++17 Build & CTest](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml)
 
 Discrete-event C++17 simulator for investigating real-time co-scheduling and branch-adaptive reprioritization of computational tasks and network messages in conditional Directed Acyclic Graphs (c-DAGs) under shared-channel contention.
 
-> **Research Status:** Independent undergraduate research project inspired by the problem of co-scheduling tasks and messages in conditional DAGs under real-time constraints. Not a formal schedulability proof engine — results are empirical simulation measurements across paired-seed workloads.
+> **Research Status:** Independent undergraduate research project inspired by the problem of co-scheduling tasks and messages in conditional DAGs under real-time constraints. Not a formal schedulability proof engine â€” results are empirical simulation measurements across paired-seed workloads.
 
 ## Roadmap
 
-- [x] **Phase 1–3.1:** Problem formulation, verified literature review (12 peer-reviewed papers), mathematical specification, and correctness test gates.
+- [x] **Phase 1â€“3.1:** Problem formulation, verified literature review (12 peer-reviewed papers), mathematical specification, and correctness test gates.
 - [x] **Milestone 1 (Phase 4):** Basic DAG model, static validation (Kahn acyclicity), task-first edge construction, timestamp overflow guards, non-preemptive multi-core `CPUResourceManager` with ownership checks, deterministic Two-Phase `EventQueue`/`SimulationEngine`, `ICPUScheduler` + `FIFOScheduler`, and 27 GoogleTest correctness tests.
 - [x] **Milestone 2:** Deadlines (`D_k`, `d_k = R_k + D_k` with overflow checks), tardiness & DMR metrics, continue-on-miss execution, `GlobalEDFScheduler` baseline, and 10 GoogleTest correctness tests.
 - [x] **Milestone 3:** Pipelined shared network channel (`T_ser = ceil(M * 1e6 / B)` + propagation latency `L`), bandwidth validation (`B > 0`), `NetworkResourceManager`, `INetworkScheduler` + `FIFONetworkScheduler`, network metrics, and 13 GoogleTest correctness tests.
 - [x] **Milestone 4:** Conditional DAGs, conjunctive guard predicates, causal/OR-group validation, `ConditionalBranchManager`, pre-sampled paired-seed outcomes, AND/OR joins, deferred correlated edges, branch pruning, and 9 GoogleTest correctness tests.
-- [x] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`), worked-example verification tests, baseline schedulers (B2–B5), `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
+- [x] **Milestone 5:** Backward-propagated urgencies (`W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`), worked-example verification tests, baseline schedulers (B2â€“B5), `P1-Core` (`alpha = 0`), and `P1-Backlog` (`alpha > 0`).
 - [x] **Milestone 6:** Seeded conditional DAG workload generator, paired-seed experiment CLI runner (`exp_runner`), Python/Matplotlib/NetworkX analysis pipeline (`analysis/analyze_results.py`), 10 figures, and empirical summary report.
 - [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, `P2-Hybrid` congestion-adaptive co-scheduler, `O(log N)` versioned heaps, multi-way nested random c-DAG generator, GitHub Actions CI, and [Technical Report](docs/TECHNICAL_REPORT.md).
 - [x] **Milestone 9:** Channel-normalized `P2-Hybrid` with hysteresis & `O(log N)` dual heaps, preemptive network-view refresh, isolated single-DAG analytical response-time bounds (`schedulability.hpp/.cpp`), `M_HybridThreshold` ablation, stressed `L_RandomCDAG`, paired Wilcoxon signed-rank `p`-values, **14 figures**, **10,350** simulation runs, and **88 GoogleTests**.
+- [x] **Milestone 10:** `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, graduated multi-way random c-DAGs, bound-tightness export, **16 figures**, **12,500** runs, **94 GoogleTests**.
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
@@ -38,5 +39,6 @@ python analysis\analyze_results.py
 ## Documentation
 
 - [Technical Report (Phase 10 + M9 Synthesis)](docs/TECHNICAL_REPORT.md)
-- [Specification Notes (M1–M9 Decisions)](docs/SPEC_NOTES.md)
-- [Empirical Experiment Summary (Sweeps A–M, Wilcoxon p-values)](results/summary_report.md)
+- [Specification Notes (M1â€“M9 Decisions)](docs/SPEC_NOTES.md)
+- [Empirical Experiment Summary (Sweeps Aâ€“M, Wilcoxon p-values)](results/summary_report.md)
+

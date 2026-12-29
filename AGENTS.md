@@ -1,4 +1,4 @@
-# AGENTS.md — `realtime-cdag-cosched-sim`
+﻿# AGENTS.md â€” `realtime-cdag-cosched-sim`
 
 C++17 discrete-event simulator for real-time task and message co-scheduling in conditional DAGs under shared-channel contention.
 
@@ -12,7 +12,7 @@ $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=C:/msys64/ucrt64/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe
 # Build
 cmake --build build
-# Full CTest suite (m1_tests..m9_tests, 88 tests total)
+# Full CTest suite (m1_tests..m10_tests, 94 tests total)
 ctest --test-dir build --output-on-failure
 # Standalone strict compiler check (no CMake/GoogleTest needed)
 g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/urgency.cpp src/schedulability.cpp src/workload_generator.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/co_schedulers.cpp src/simulation_engine.cpp
@@ -22,7 +22,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 
 - Do **not** use `C:\MinGW\bin\g++.exe` (GCC 6.3.0, pre-C++17) or `Visual Studio 16 2019` (incomplete install on this host).
 - `CMakeLists.txt` fetches GoogleTest `v1.15.2` via `FetchContent`; offline clean configures fail unless `build/_deps` is already populated.
-- No separate linter, formatter, or Python test suite exists yet — do not invent commands for them.
+- No separate linter, formatter, or Python test suite exists yet â€” do not invent commands for them.
 
 ## Repository Map
 
@@ -42,10 +42,10 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/cpu_scheduler.hpp`, `src/fifo_scheduler.cpp` | `ICPUScheduler` interface & `FIFOScheduler` |
 | `include/sim/edf_scheduler.hpp`, `src/edf_scheduler.cpp` | `GlobalEDFScheduler` baseline (5-key tie-breaking) |
 | `include/sim/network_scheduler.hpp`, `src/fifo_network_scheduler.cpp` | `INetworkScheduler` interface & `FIFONetworkScheduler` |
-| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | `O(log N)` baselines (B2–B5), `P1-Core`, `P1-Backlog`, and channel-normalized hysteresis dual-heap `P2-Hybrid` |
+| `include/sim/co_schedulers.hpp`, `src/co_schedulers.cpp` | `O(log N)` baselines (B2â€“B5), `P1-Core`, `P1-Backlog`, and channel-normalized hysteresis dual-heap `P2-Hybrid` |
 | `include/sim/simulation_engine.hpp`, `src/simulation_engine.cpp` | Two-Phase timestamp drain engine, job/message/network metrics |
-| `tests/m1_tests.cpp`..`m9_tests.cpp` | GoogleTest suites for M1–M9 (88 tests total) |
-| `docs/SPEC_NOTES.md` | Authoritative design decisions for M1–M9 |
+| `tests/m1_tests.cpp`..`m9_tests.cpp` | GoogleTest suites for M1â€“M9 (88 tests total) |
+| `docs/SPEC_NOTES.md` | Authoritative design decisions for M1â€“M9 |
 
 ## Non-Negotiable Invariants
 
@@ -64,3 +64,4 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 - Adding CPU/network schedulers: `.agents/skills/add-scheduler-policy/SKILL.md`
 - Packaging review ZIPs: `.agents/skills/package-milestone-review/SKILL.md`
 - Scoped rules: `.agents/rules/` | Custom reviewer agents: `.agents/agents/reviewer/agent.md`, `.opencode/agents/reviewer.md`
+

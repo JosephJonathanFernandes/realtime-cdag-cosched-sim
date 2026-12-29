@@ -15,6 +15,7 @@
 #include "sim/cpu_scheduler.hpp"
 #include "sim/edf_scheduler.hpp"
 #include "sim/network_scheduler.hpp"
+#include "sim/schedulability.hpp"
 #include "sim/simulation_engine.hpp"
 #include "sim/workload_generator.hpp"
 
@@ -34,6 +35,35 @@ struct SweepPoint {
     bool random_cdag = false;
     std::uint32_t rand_branches = 3;
     std::size_t hybrid_threshold = 4;
+    std::vector<std::uint32_t> core_speeds;
+    std::string core_profile = "Homogeneous";
+
+    SweepPoint(std::string sweep,
+               WorkloadConfig c,
+               CommMode cm = CommMode::AlwaysNetwork,
+               ExecMode em = ExecMode::NonPreemptive,
+               std::uint32_t q = 1,
+               bool affinity = false,
+               TimeUs csw = 0,
+               double min_r = 1.0,
+               bool rand_c = false,
+               std::uint32_t rb = 3,
+               std::size_t hthr = 4,
+               std::vector<std::uint32_t> speeds = {},
+               std::string profile = "Homogeneous")
+        : sweep_name(std::move(sweep)),
+          cfg(std::move(c)),
+          comm_mode(cm),
+          exec_mode(em),
+          num_channels(q),
+          apply_affinity(affinity),
+          context_switch_us(csw),
+          actual_exec_ratio_min(min_r),
+          random_cdag(rand_c),
+          rand_branches(rb),
+          hybrid_threshold(hthr),
+          core_speeds(std::move(speeds)),
+          core_profile(std::move(profile)) {}
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -109,6 +139,12 @@ PolicyBundle make_policy(const std::string& name, std::size_t hybrid_threshold =
         b.shared = std::make_unique<BranchAdaptiveSharedState>();
         b.cpu = std::make_unique<HybridCongestionCPUScheduler>(hybrid_threshold, b.shared.get());
         b.net = std::make_unique<HybridCongestionNetworkScheduler>(hybrid_threshold, b.shared.get());
+    } else if (name == "P3_TimeHybrid") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<HybridCongestionCPUScheduler>(
+            400, b.shared.get(), HybridMetric::BacklogTimeUs);
+        b.net = std::make_unique<HybridCongestionNetworkScheduler>(
+            400, b.shared.get(), HybridMetric::BacklogTimeUs);
     } else {
         throw std::invalid_argument("Unknown policy: " + name);
     }
@@ -166,6 +202,62 @@ void write_gantt_trace(const std::string& gantt_path) {
     }
 }
 
+void write_bound_tightness(const std::string& path) {
+    std::ofstream out(path);
+    if (!out) {
+        throw std::runtime_error("Cannot open bound tightness output: " + path);
+    }
+    out << "seed,num_cores,num_channels,heavy_taken,isolated_lb_us,observed_latency_us,"
+           "isolated_cpu_ub_us,isolated_comm_ub_us,ub_to_obs_ratio\n";
+    out << std::fixed << std::setprecision(4);
+
+    WorkloadConfig cfg;
+    cfg.num_jobs = 1;
+    cfg.num_cores = 4;
+    cfg.target_utilization = 0.80;
+    cfg.target_ccr = 1.0;
+    cfg.branch_asymmetry = 5.0;
+    cfg.light_branch_prob = 0.0;  // Heavy branch isolates worst-case path tightness.
+    cfg.deadline_slack_factor = 1.5;
+    cfg.correlated_topology = true;
+
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> mq_list = {
+        {1u, 1u}, {2u, 1u}, {4u, 1u}, {4u, 2u}
+    };
+    for (std::uint64_t seed = 2000; seed < 2015; ++seed) {
+        const auto jobs = generate_workload(cfg, seed);
+        const GeneratedJob& j = jobs[0];
+        const bool heavy_taken = (j.outcomes.at(2u) == 0u);
+        for (const auto& mq : mq_list) {
+            const CDAGAnalyticalBounds b =
+                compute_cdag_bounds(j.dag, cfg.bandwidth_bps, mq.first, mq.second);
+            BranchAdaptiveSharedState shared;
+            BranchAdaptiveCPUScheduler cpu(0.0, &shared);
+            BranchAdaptiveNetworkScheduler net(&shared);
+            SimulationEngine eng(mq.first, cpu, cfg.bandwidth_bps, net, mq.second);
+            eng.add_dag(j.dag, j.outcomes);
+            const SimulationResult r = eng.run();
+            const TimeUs obs = r.job_records.at(j.dag.job_id()).completion_time_us -
+                               j.dag.release_time_us();
+            if (obs > b.isolated_comm_upper_bound_us ||
+                (heavy_taken && obs < b.isolated_lower_bound_us)) {
+                throw std::logic_error("Analytical bound violated in write_bound_tightness!");
+            }
+            const double ratio =
+                (obs > 0) ? static_cast<double>(b.isolated_comm_upper_bound_us) /
+                                static_cast<double>(obs)
+                          : 1.0;
+            out << seed << "," << mq.first << "," << mq.second << ","
+                << (heavy_taken ? 1 : 0) << ","
+                << b.isolated_lower_bound_us << ","
+                << obs << ","
+                << b.isolated_cpu_upper_bound_us << ","
+                << b.isolated_comm_upper_bound_us << ","
+                << ratio << "\n";
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -209,7 +301,8 @@ int main(int argc, char* argv[]) {
         "P1_Core_a0",
         "P1_Backlog_a05",
         "P1_Backlog_a10",
-        "P2_Hybrid"
+        "P2_Hybrid",
+        "P3_TimeHybrid"
     };
 
     std::vector<SweepPoint> points;
@@ -318,13 +411,25 @@ int main(int argc, char* argv[]) {
                               ExecMode::NonPreemptive, q, false, 0, 1.0, false, 3, thr});
         }
     }
+    // Sweep N: Homogeneous vs. Heterogeneous big.LITTLE (same 400% total capacity)
+    for (double ccr : {0.40, 1.50}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = ccr;
+        c.deadline_slack_factor = (ccr < 1.0) ? 1.45 : 1.25;
+        points.push_back({"N_Heterogeneous", c, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                          {100u, 100u, 100u, 100u}, "Homogeneous"});
+        points.push_back({"N_Heterogeneous", c, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                          {150u, 150u, 50u, 50u}, "BigLITTLE"});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,policy,"
+    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
@@ -369,6 +474,9 @@ int main(int argc, char* argv[]) {
                 eng.set_comm_mode(sp.comm_mode);
                 eng.set_exec_mode(sp.exec_mode);
                 eng.set_context_switch_us(sp.context_switch_us);
+                if (!sp.core_speeds.empty()) {
+                    eng.set_core_speeds(sp.core_speeds);
+                }
                 for (const auto& j : jobs) {
                     eng.add_dag(j.dag, j.outcomes);
                 }
@@ -415,6 +523,7 @@ int main(int argc, char* argv[]) {
                     << sp.actual_exec_ratio_min << ","
                     << sp.rand_branches << ","
                     << sp.hybrid_threshold << ","
+                    << sp.core_profile << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","
@@ -438,6 +547,12 @@ int main(int argc, char* argv[]) {
     }
 
     write_gantt_trace(gantt_csv);
-    std::cout << "Done. Wrote " << out_csv << " and " << gantt_csv << "\n";
+    const std::string bounds_csv =
+        (out_parent.empty() ? std::filesystem::path("bound_tightness.csv")
+                            : out_parent / "bound_tightness.csv")
+            .string();
+    write_bound_tightness(bounds_csv);
+    std::cout << "Done. Wrote " << out_csv << ", " << gantt_csv << ", and "
+              << bounds_csv << "\n";
     return 0;
 }

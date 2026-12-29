@@ -25,6 +25,7 @@ POLICY_ORDER = [
     "P1_Backlog_a05",
     "P1_Backlog_a10",
     "P2_Hybrid",
+    "P3_TimeHybrid",
 ]
 
 POLICY_LABELS = {
@@ -37,6 +38,7 @@ POLICY_LABELS = {
     "P1_Backlog_a05": "P1-Backlog (a=0.5)",
     "P1_Backlog_a10": "P1-Backlog (a=1.0)",
     "P2_Hybrid": "P2-Hybrid",
+    "P3_TimeHybrid": "P3-TimeHybrid",
 }
 
 COLORS = {
@@ -49,6 +51,7 @@ COLORS = {
     "P1_Backlog_a05": "#ff7f0e",
     "P1_Backlog_a10": "#d62728",
     "P2_Hybrid": "#17becf",
+    "P3_TimeHybrid": "#e377c2",
 }
 
 
@@ -248,7 +251,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
             sx_groups.append((f"{x_col}={xval}", sx))
             for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B3_CPF_CPNet",
                         "B5_StaticCAE", "P1_Core_a0", "P1_Backlog_a05",
-                        "P1_Backlog_a10", "P2_Hybrid"]:
+                        "P1_Backlog_a10", "P2_Hybrid", "P3_TimeHybrid"]:
                 sp = sx[sx["policy"] == pol]
                 if sp.empty:
                     continue
@@ -264,6 +267,8 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         append_paired_block(sx_groups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
         append_paired_block(sx_groups, "P2_Hybrid", "B2_GEDF_EDFNet", "P2-Hybrid - B2_GEDF_EDFNet")
         append_paired_block(sx_groups, "P2_Hybrid", "P1_Core_a0", "P2-Hybrid - P1-Core")
+        append_paired_block(sx_groups, "P3_TimeHybrid", "P1_Core_a0", "P3-TimeHybrid - P1-Core")
+        append_paired_block(sx_groups, "P3_TimeHybrid", "P2_Hybrid", "P3-TimeHybrid - P2-Hybrid")
         lines.append("")
 
     msub = df[df["sweep"] == "M_HybridThreshold"]
@@ -289,6 +294,34 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     )
         append_paired_block(mgroups, "P2_Hybrid", "B2_GEDF_EDFNet", "P2-Hybrid - B2_GEDF_EDFNet")
         append_paired_block(mgroups, "P2_Hybrid", "P1_Core_a0", "P2-Hybrid - P1-Core")
+        lines.append("")
+
+    nsub = df[df["sweep"] == "N_Heterogeneous"]
+    if not nsub.empty:
+        lines.append("## N_Heterogeneous (varying `target_ccr`, `core_profile`)")
+        lines.append("")
+        lines.append("| CCR | Profile | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Wall (us) |")
+        lines.append("| :---: | :---: | :--- | :---: | :---: | :---: | :---: |")
+        ngroups = []
+        for ccr in sorted(nsub["target_ccr"].unique()):
+            for prof in ["Homogeneous", "BigLITTLE"]:
+                sx = nsub[(nsub["target_ccr"] == ccr) & (nsub["core_profile"] == prof)]
+                if sx.empty:
+                    continue
+                ngroups.append((f"CCR={ccr},{prof}", sx))
+                for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
+                            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid"]:
+                    sp = sx[sx["policy"] == pol]
+                    if sp.empty:
+                        continue
+                    lines.append(
+                        f"| {ccr} | {prof} | {POLICY_LABELS[pol]} "
+                        f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
+                        f"| {sp['mean_tardiness_us'].mean():.1f} "
+                        f"| {sp['net_util'].mean():.3f} | {sp['wall_time_us'].mean():.0f} |"
+                    )
+        append_paired_block(ngroups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
+        append_paired_block(ngroups, "P3_TimeHybrid", "P2_Hybrid", "P3-TimeHybrid - P2-Hybrid")
         lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
@@ -383,6 +416,69 @@ def plot_hybrid_threshold(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_heterogeneous(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "N_Heterogeneous"]
+    if sub.empty:
+        return
+    ccrs = sorted(sub["target_ccr"].unique())
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
+            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid"]
+    fig, axes = plt.subplots(1, len(ccrs), figsize=(11.0, 4.6), sharey=False)
+    if len(ccrs) == 1:
+        axes = [axes]
+    x = np.arange(len(pols))
+    width = 0.36
+    for ax, ccr in zip(axes, ccrs):
+        sc = sub[sub["target_ccr"] == ccr]
+        for i, (prof, col) in enumerate([("Homogeneous", "#1f77b4"), ("BigLITTLE", "#ff7f0e")]):
+            means, errs = [], []
+            for pol in pols:
+                s = sc[(sc["core_profile"] == prof) & (sc["policy"] == pol)]["dmr"]
+                means.append(s.mean() * 100.0)
+                errs.append(ci95(s) * 100.0)
+            offset = -width / 2.0 if i == 0 else width / 2.0
+            ax.bar(x + offset, means, width, yerr=errs, capsize=3,
+                   label=prof, color=col, alpha=0.88)
+        ax.set_xticks(x)
+        ax.set_xticklabels([POLICY_LABELS[p] for p in pols], fontsize=7.5, rotation=15)
+        ax.set_ylabel("Deadline Miss Ratio (%)")
+        ax.set_title(f"Homogeneous vs. big.LITTLE (CCR={ccr}, 400% cap.)")
+        ax.grid(True, axis="y", alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_bound_tightness(bounds_csv: Path, out_path: Path) -> None:
+    if not bounds_csv.exists():
+        return
+    bdf = pd.read_csv(bounds_csv)
+    bdf["cfg"] = bdf.apply(lambda r: f"m={int(r['num_cores'])}, q={int(r['num_channels'])}", axis=1)
+    cfgs = ["m=1, q=1", "m=2, q=1", "m=4, q=1", "m=4, q=2"]
+    x = np.arange(len(cfgs))
+    width = 0.25
+    fig, ax = plt.subplots(figsize=(8.8, 4.7))
+    for i, (col_name, lbl, color) in enumerate([
+        ("isolated_lb_us", "Lower Bound (len G)", "#2ca02c"),
+        ("observed_latency_us", "Observed (P1-Core)", "#1f77b4"),
+        ("isolated_comm_ub_us", "Comm Upper Bound", "#d62728"),
+    ]):
+        means = [bdf[bdf["cfg"] == c][col_name].mean() for c in cfgs]
+        errs = [ci95(bdf[bdf["cfg"] == c][col_name]) for c in cfgs]
+        ax.bar(x + (i - 1) * width, means, width, yerr=errs, capsize=3,
+               label=lbl, color=color, alpha=0.88)
+    ax.set_xticks(x)
+    ax.set_xticklabels(cfgs)
+    ax.set_ylabel("Isolated Single-DAG Latency (us)")
+    ax.set_title("Analytical Bounds vs. Observed Isolated c-DAG Latency (Heavy Branch, 15 Seeds)")
+    ax.grid(True, axis="y", alpha=0.3)
+    ax.legend(fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -422,11 +518,13 @@ def main() -> None:
                "DMR vs. Early Task Completion (Actual <= WCET, CCR=0.40)",
                res_dir / "fig12_early_exec.png")
     plot_sweep(df, "L_RandomCDAG", "rand_branches", "Outer Multi-Way Branch Count",
-               "DMR on Stressed Nested Multi-Way Random c-DAGs (q=1, CCR=0.45, slack=1.25)",
+               "DMR on Graduated Nested Multi-Way Random c-DAGs (q=1, CCR=0.45, slack=1.25)",
                res_dir / "fig13_random_cdag.png")
     plot_hybrid_threshold(df, res_dir / "fig14_hybrid_threshold.png")
+    plot_heterogeneous(df, res_dir / "fig15_heterogeneous.png")
+    plot_bound_tightness(res_dir / "bound_tightness.csv", res_dir / "fig16_bound_tightness.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 14 figures and results/summary_report.md.")
+    print("Generated 16 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

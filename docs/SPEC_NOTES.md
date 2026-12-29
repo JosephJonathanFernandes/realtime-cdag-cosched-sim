@@ -125,3 +125,9 @@ Explicitly deferred to later milestones:
   Computes overflow-safe integer microsecond isolated single-DAG lower (`len(G)`) and Graham-style upper bounds (`len + ceil(max(0, vol_cpu - cp_cpu) / m) + ceil(max(0, vol_net - cp_net) / q)`). Uses exact branch-outcome enumeration up to `4096` combinations (conservative all-active fallback above). Strictly single-DAG isolated bounds, not multi-job global schedulability proofs.
 - **Paired Non-Parametric Statistics (`analysis/analyze_results.py`):**
   Reports two-sided tie-corrected paired Wilcoxon signed-rank `p`-values (`p = 1.0` when all paired differences are `0`) alongside `ΔDMR ± 95% CI` and `W/T/L` counts.
+
+## 11. Milestone 10 Extensions
+
+- **`HybridMetric`:** `QueueCount` (default, P2-Hybrid) or `BacklogTimeUs` (P3-TimeHybrid). For `BacklogTimeUs` the CPU side uses `channel_residual_us + sum(ser_time_us) / q`; the network side tracks queued serialization time via `compute_serialization_time_us`. Enter threshold is in us per channel; exit is `max(1, enter/2)`.
+- **Heterogeneous cores:** `set_core_speeds(pct)` (size == cores, all > 0). Duration on core c is `ceil(base*100/speed)` (min 1). Unpinned tasks use the fastest idle core (lowest id on ties). `ExecMode::Preemptive` with non-100 speeds throws `std::invalid_argument`.
+- **Graduated arms:** for `num_branches >= 3` intermediate outer arms interpolate from light up to light + 0.55*(heavy - light).

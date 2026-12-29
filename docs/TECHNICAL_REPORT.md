@@ -1,19 +1,19 @@
-# Technical Report: Real-Time Co-Scheduling of Tasks and Messages in Conditional DAGs
+﻿# Technical Report: Real-Time Co-Scheduling of Tasks and Messages in Conditional DAGs
 
-> **Scope & Honesty Statement:** This is an independent undergraduate systems-research project inspired by the problem of co-scheduling computational tasks and communication messages in conditional Directed Acyclic Graphs (c-DAGs) under real-time constraints. All performance figures below are **empirical discrete-event simulation measurements** across synthetic paired-seed workloads — they do **not** constitute formal mathematical schedulability proofs, worst-case bounds, or claims of theoretical optimality or proven novelty.
+> **Scope & Honesty Statement:** This is an independent undergraduate systems-research project inspired by the problem of co-scheduling computational tasks and communication messages in conditional Directed Acyclic Graphs (c-DAGs) under real-time constraints. All performance figures below are **empirical discrete-event simulation measurements** across synthetic paired-seed workloads â€” they do **not** constitute formal mathematical schedulability proofs, worst-case bounds, or claims of theoretical optimality or proven novelty.
 
 ---
 
 ## 1. Research Problem & Questions
 
 Real-time parallel applications modeled as conditional DAGs couple three constraints:
-1. **Compute–Communication Coupling:** Tasks exchange messages over shared, bandwidth-limited channels. A downstream task cannot start until all required incoming messages finish transmitting and propagating.
+1. **Computeâ€“Communication Coupling:** Tasks exchange messages over shared, bandwidth-limited channels. A downstream task cannot start until all required incoming messages finish transmitting and propagating.
 2. **Conditional Execution (c-DAGs):** Runtime branch decisions select mutually exclusive paths and prune unselected subgraphs so they consume neither CPU nor network capacity.
 3. **Priority Staleness Under Branching:** Before a branch resolves, communication-aware effective deadlines must conservatively assume the worst-case branch. When a shorter/lighter branch executes at runtime, static priorities become stale.
 
 ### Research Questions
 - **RQ1 (Comparative Interaction Study):** When multiple c-DAGs compete for `m` CPU cores and `q` shared pipelined communication channels, how do decoupled CPU and network policies interact across compute-bound vs. communication-bound (CCR) regimes, core counts, and channel counts?
-- **RQ2 (Branch-Adaptive Co-Scheduling Hypothesis):** Does dynamically recalculating communication-aware task and message urgencies upon runtime conditional branch resolution (`P1-Core`, `alpha = 0`) — and optionally adjusting for network backlog (`P1-Backlog`, `alpha > 0`) — measurably reduce Deadline Miss Ratio (DMR) and tardiness compared to static communication-aware co-scheduling (`B5`) and decoupled baselines (`B1`–`B4`), and in which regimes does it tie or regress?
+- **RQ2 (Branch-Adaptive Co-Scheduling Hypothesis):** Does dynamically recalculating communication-aware task and message urgencies upon runtime conditional branch resolution (`P1-Core`, `alpha = 0`) â€” and optionally adjusting for network backlog (`P1-Backlog`, `alpha > 0`) â€” measurably reduce Deadline Miss Ratio (DMR) and tardiness compared to static communication-aware co-scheduling (`B5`) and decoupled baselines (`B1`â€“`B4`), and in which regimes does it tie or regress?
 
 ---
 
@@ -24,17 +24,17 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 - **Conditional DAG scheduling:** Melani et al. (ECRTS 2015, [10.1109/ECRTS.2015.26](https://doi.org/10.1109/ECRTS.2015.26)), Baruah et al. (ECRTS 2015, [10.1109/ECRTS.2015.27](https://doi.org/10.1109/ECRTS.2015.27)), Zahaf et al. (2019, [10.48550/arXiv.1901.02450](https://doi.org/10.48550/arXiv.1901.02450)), Baruah (RTNS 2021, [10.1145/3486166.3486184](https://doi.org/10.1145/3486166.3486184)), He et al. (IEEE TCAD 2023, [10.1109/TCAD.2023.3241221](https://doi.org/10.1109/TCAD.2023.3241221)).
 - **Multiprocessor DAG scheduling:** Saifullah et al. (RTSJ 2013, [10.1007/s11241-012-9166-9](https://doi.org/10.1007/s11241-012-9166-9)), Li et al. (ECRTS 2014, [10.1109/ECRTS.2014.23](https://doi.org/10.1109/ECRTS.2014.23)).
 - **Communication-aware scheduling:** Topcuoglu, Hariri, & Wu (IEEE TPDS 2002, [10.1109/71.993206](https://doi.org/10.1109/71.993206)).
-- **Task–message co-scheduling:** Craciunas et al. (RTSJ 2016, [10.1007/s11241-015-9244-x](https://doi.org/10.1007/s11241-015-9244-x)), Minaeva et al. (IEEE TC 2018, [10.1109/TC.2017.2722443](https://doi.org/10.1109/TC.2017.2722443)), **SAFLA** — Roy, Devaraj, & Sarkar (IEEE TC 2023, [10.1109/TC.2022.3191970](https://doi.org/10.1109/TC.2022.3191970)).
+- **Taskâ€“message co-scheduling:** Craciunas et al. (RTSJ 2016, [10.1007/s11241-015-9244-x](https://doi.org/10.1007/s11241-015-9244-x)), Minaeva et al. (IEEE TC 2018, [10.1109/TC.2017.2722443](https://doi.org/10.1109/TC.2017.2722443)), **SAFLA** â€” Roy, Devaraj, & Sarkar (IEEE TC 2023, [10.1109/TC.2022.3191970](https://doi.org/10.1109/TC.2022.3191970)).
 - **Runtime resource reclamation:** He et al. (RTSJ 2024, [10.1007/s11241-024-09421-9](https://doi.org/10.1007/s11241-024-09421-9)).
 
-**Novelty Boundary:** Joint task–message scheduling under shared-bus contention (SAFLA, 2023), intra-task c-DAG priority assignment (He et al., 2023), and CPU-only runtime slack reclamation (He et al., 2024) are **already established** in the literature. Our working hypothesis focuses strictly on **branch-adaptive reprioritization of coupled CPU and network urgencies** after runtime conditional branch resolution.
+**Novelty Boundary:** Joint taskâ€“message scheduling under shared-bus contention (SAFLA, 2023), intra-task c-DAG priority assignment (He et al., 2023), and CPU-only runtime slack reclamation (He et al., 2024) are **already established** in the literature. Our working hypothesis focuses strictly on **branch-adaptive reprioritization of coupled CPU and network urgencies** after runtime conditional branch resolution.
 
 ---
 
 ## 3. System Model, Equations & Engine Guarantees
 
 - **Simulation clock:** Integer `TimeUs = std::int64_t` microseconds (zero floating point in timestamps or durations).
-- **Network model:** `q >= 1` shared channels, strictly positive bandwidth `B > 0` bps, message size `M_e >= 0` bits, propagation latency `L_e >= 0` µs. Serialization time uses portable overflow-safe binary long division:
+- **Network model:** `q >= 1` shared channels, strictly positive bandwidth `B > 0` bps, message size `M_e >= 0` bits, propagation latency `L_e >= 0` Âµs. Serialization time uses portable overflow-safe binary long division:
   $$T_{\text{ser}}(e) = \left\lceil \frac{M_e \times 10^6}{B} \right\rceil$$
   Channels are occupied only during `[start, start + T_ser)`; propagation `[start + T_ser, start + T_ser + L_e)` does **not** block the next queued message.
 - **Zero-size & locality edges:**
@@ -66,11 +66,12 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m7_tests` | Preemptive execution, branch-adaptive preemption, multi-channel (`q = 2`) concurrent & queued transfers | 5 | **Passed** |
 | `m8_tests` | `P2-Hybrid` threshold/hysteresis, `context_switch_us`, `actual_exec_time_us <= WCET`, random c-DAGs, heap scaling | 6 | **Passed** |
 | `m9_tests` | Channel-normalized `P2-Hybrid` hysteresis & dual heaps, preemptive view refresh, analytical isolated-DAG bounds | 6 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **88** | **88/88 Passed** |
+| `m10_tests` | Graduated multi-way c-DAG arms, `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, bound tightness | 6 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **94** | **94/94 Passed** |
 
 ---
 
-## 5. Experimental Evaluation (9 Sweeps, 28 Configs × 30 Paired Seeds × 8 Policies = 6,720 Runs)
+## 5. Experimental Evaluation (9 Sweeps, 28 Configs Ã— 30 Paired Seeds Ã— 8 Policies = 6,720 Runs)
 
 Full raw tables are in [summary_report.md](../results/summary_report.md) and [sweep_results.csv](../results/sweep_results.csv). All comparisons use identical pre-sampled workloads and branch outcomes per seed (`1000..1029`, `60` jobs/run).
 
@@ -78,24 +79,24 @@ Full raw tables are in [summary_report.md](../results/summary_report.md) and [sw
 
 1. **Single-Channel Saturation Drives Deadline Misses (`A_CCR`, `B_Utilization`, `D_Cores`):**
    - At `CCR = 0.1` (`Net Util = 0.253`), `B3`, `B5`, `P1-Core`, and `P1-Backlog` achieve `0.00%` DMR.
-   - Once `CCR >= 1.0` with `m = 4` cores and `q = 1` channel, network utilization saturates at `0.988–0.999`, driving DMR to `94–100%` even at `U_CPU = 0.40`.
+   - Once `CCR >= 1.0` with `m = 4` cores and `q = 1` channel, network utilization saturates at `0.988â€“0.999`, driving DMR to `94â€“100%` even at `U_CPU = 0.40`.
    - Figures: [fig1_dmr_vs_ccr.png](../results/fig1_dmr_vs_ccr.png), [fig2_dmr_vs_utilization.png](../results/fig2_dmr_vs_utilization.png), [fig4_core_scaling.png](../results/fig4_core_scaling.png).
 
 2. **Sharp Crossover Between Saturated and Unsaturated Networks (`F_ModerateCCR`, `H_Channels`):**
    - **Saturated single channel (`CCR >= 0.55`, `q = 1`):** Job-level `B2 (G-EDF+EDFNet)` beats sub-deadline heuristics (`B5`, `P1-Core`) because strict job-deadline ordering avoids cross-job interleaving on a saturated bottleneck.
    - **Unsaturated / multi-channel regime (`F_ModerateCCR` at `CCR = 0.40`; `H_Channels` at `q = 4`):** Sub-deadline and branch-adaptive policies **dramatically outperform** `B2` and `B1`:
      - At `CCR = 0.40` (`slack = 1.60`): **`P1-Core` `9.17%`** vs. `B5` `9.94%`, `B2` `11.11%`, `B1` `28.06%`, `B3` `40.28%`.
-     - At `q = 4` (`CCR = 1.5, Net Util ≈ 0.89`): **`P1-Backlog (a=0.5)` `4.28%`**, **`P1-Core` `4.33%`** (`3.4 us` mean tardiness), `B5` `5.11%`, vs. `B2` **`12.06%`**, `B1` **`21.61%`**, `B3` **`28.72%`**!
+     - At `q = 4` (`CCR = 1.5, Net Util â‰ˆ 0.89`): **`P1-Backlog (a=0.5)` `4.28%`**, **`P1-Core` `4.33%`** (`3.4 us` mean tardiness), `B5` `5.11%`, vs. `B2` **`12.06%`**, `B1` **`21.61%`**, `B3` **`28.72%`**!
    - Figures: [fig7_moderate_congestion.png](../results/fig7_moderate_congestion.png), [fig9_multi_channel.png](../results/fig9_multi_channel.png).
 
 3. **When Branch-Adaptive Reprioritization (`P1-Core`) Helps, Ties, or Adds Overhead (`C_Asymmetry`, `E_Topology`):**
    - **Symmetric branches (`rho = 1.0`):** Exact tie vs. `B5_StaticCAE` (`+0.00 pp`, `30/30` ties) with extra overhead (`7,851` vs. `6,005 us`).
-   - **Simple if-else (`correlated = 0`):** Exact tie vs. `B5_StaticCAE` (`+0.00 pp`, `30/30` ties) — no upstream parallel task remains queued with stale priorities after resolution.
-   - **Asymmetric correlated c-DAGs:** Consistent gains over `B5_StaticCAE`, peaking at `CCR = 0.70` (`-1.22 pp ± 0.56 pp`, `15W/15T/0L`), `q = 2` (`-0.89 pp ± 0.46 pp`, `12W/18T/0L`), and `I_Preemption` (`-1.61 pp ± 0.88 pp`, `17W/11T/2L`).
+   - **Simple if-else (`correlated = 0`):** Exact tie vs. `B5_StaticCAE` (`+0.00 pp`, `30/30` ties) â€” no upstream parallel task remains queued with stale priorities after resolution.
+   - **Asymmetric correlated c-DAGs:** Consistent gains over `B5_StaticCAE`, peaking at `CCR = 0.70` (`-1.22 pp Â± 0.56 pp`, `15W/15T/0L`), `q = 2` (`-0.89 pp Â± 0.46 pp`, `12W/18T/0L`), and `I_Preemption` (`-1.61 pp Â± 0.88 pp`, `17W/11T/2L`).
    - Figures: [fig3_dmr_vs_asymmetry.png](../results/fig3_dmr_vs_asymmetry.png), [fig5_gantt_comparison.png](../results/fig5_gantt_comparison.png), [fig6_cdag_topology.png](../results/fig6_cdag_topology.png).
 
 4. **Impact of Locality-Aware Affinity (`G_Locality`):**
-   - Pinning the critical chain (`A -> X -> H/L -> J`) to a single core under `LocalityAware` dropped DMR from `~97.6–100%` to `~66.7–69.2%` and reduced mean tardiness **~22×** (e.g., `P1-Core`: `7,651.5 us` → `339.4 us`).
+   - Pinning the critical chain (`A -> X -> H/L -> J`) to a single core under `LocalityAware` dropped DMR from `~97.6â€“100%` to `~66.7â€“69.2%` and reduced mean tardiness **~22Ã—** (e.g., `P1-Core`: `7,651.5 us` â†’ `339.4 us`).
    - Under `LocalityAware`, `P1-Backlog (alpha = 1.0)` **regressed** slightly vs. `P1-Core` (`69.61%` vs. `69.17%`), confirming the predicted producer-boosting hazard.
    - Figure: [fig8_locality_comparison.png](../results/fig8_locality_comparison.png).
 
@@ -104,23 +105,23 @@ Full raw tables are in [summary_report.md](../results/summary_report.md) and [sw
    - Figure: [fig10_preemption_comparison.png](../results/fig10_preemption_comparison.png).
 
 6. **Overhead Trade-off:**
-   - `P1-Core` incurs roughly `1.3–1.4×` the wall-clock runtime of `B5_StaticCAE` and `2.5–3.0×` that of `B1/B2`, largely from reverse-topological recomputation and `O(N)` ready-queue scans.
+   - `P1-Core` incurs roughly `1.3â€“1.4Ã—` the wall-clock runtime of `B5_StaticCAE` and `2.5â€“3.0Ã—` that of `B1/B2`, largely from reverse-topological recomputation and `O(N)` ready-queue scans.
 
 ---
 
 ## 6. Limitations & Threats to Validity
 
-1. **Empirical ≠ Formal Guarantee:** Even `0.00%` DMR across 30 synthetic seeds does not prove hard real-time schedulability.
+1. **Empirical â‰  Formal Guarantee:** Even `0.00%` DMR across 30 synthetic seeds does not prove hard real-time schedulability.
 2. **Synthetic Topologies:** Fixed 4-node and 7-node templates capture correlated branching and hybrid AND+OR joins cleanly, but do not cover arbitrary industrial DAG sizes or heterogeneous CPU cores.
 3. **Zero Context-Switch & Migration Cost:** `ExecMode::Preemptive` charges zero overhead for preemption and cross-core migration; real RTOS overheads would narrow preemption gains.
-4. **Literature Adaptations:** `B1`–`B5` are non-preemptive (or preemptive in Sweep I) shared-channel adaptations, not exact reproductions of original preemptive/offline SMT papers.
+4. **Literature Adaptations:** `B1`â€“`B5` are non-preemptive (or preemptive in Sweep I) shared-channel adaptations, not exact reproductions of original preemptive/offline SMT papers.
 5. **Unverified Exhaustive Novelty:** The 12-paper literature survey supports our research hypothesis, but does not exhaustively prove that no prior work studied a similar online heuristic.
 
 ---
 
-## 7. Follow-Up Extensions & New Findings (Sweeps J–L, `P2-Hybrid`, CI & `O(log N)` Heaps)
+## 7. Follow-Up Extensions & New Findings (Sweeps Jâ€“L, `P2-Hybrid`, CI & `O(log N)` Heaps)
 
-All 6 follow-up engineering and research features are implemented and verified (**82/82 CTest tests passing**, `8,550` paired-seed runs across `38` configs × `25` seeds × `9` policies, CI workflow in [ci.yml](../.github/workflows/ci.yml)).
+All 6 follow-up engineering and research features are implemented and verified (**82/82 CTest tests passing**, `8,550` paired-seed runs across `38` configs Ã— `25` seeds Ã— `9` policies, CI workflow in [ci.yml](../.github/workflows/ci.yml)).
 
 1. **`P2-Hybrid` (Congestion-Adaptive Co-Scheduler, threshold = 4 queued messages):**
    - **Best overall DMR across moderate-congestion and early-execution regimes:**
@@ -141,22 +142,33 @@ All 6 follow-up engineering and research features are implemented and verified (
 
 ## 8. Milestone 9 Extensions (Channel-Normalized Hysteresis, Analytical Bounds & Wilcoxon Stats)
 
-Verified across **88/88 CTest tests** (`17.08 sec`, strict `-Wall -Wextra -Wpedantic -Werror`) and **10,350** paired-seed runs (`46` configs × `25` seeds × `9` policies; `14` figures in `results/`). Paired two-sided tie-corrected **Wilcoxon signed-rank `p`-values** are reported in [summary_report.md](../results/summary_report.md).
+Verified across **88/88 CTest tests** (`17.08 sec`, strict `-Wall -Wextra -Wpedantic -Werror`) and **10,350** paired-seed runs (`46` configs Ã— `25` seeds Ã— `9` policies; `14` figures in `results/`). Paired two-sided tie-corrected **Wilcoxon signed-rank `p`-values** are reported in [summary_report.md](../results/summary_report.md).
 
 1. **Channel-Normalized `P2-Hybrid` with Hysteresis & `O(log N)` Dual Heaps:**
    - Replaced fixed threshold `4` with `enter_threshold = k * num_channels` and `exit_threshold = max(1, enter / 2)` (default `k = 4`), dual `O(log N)` heaps (`lst_heap_`/`lms_heap_` with `local_versions_` + `edf_heap_`), and preemptive `on_network_state_update` refresh even when all CPU cores are busy.
-   - **Fixed the `H_Channels` (`q = 4`) regression:** `P2-Hybrid` dropped from **`10.80%` (M8 fixed threshold) to `5.13%`**, tying `P1-Core` (`25/25` ties, `p = 1.0`) and beating `B2` (`12.80%`) by **`-7.67 pp ± 2.67 pp` (`21W/3T/1L`, `p = 9.033e-05`)**.
-   - At `q = 1`: `P2-Hybrid` (`97.27%`) ties `B2` (`25/25` ties) and beats `P1-Core` (`99.73%`) by **`-2.47 pp ± 0.50 pp` (`23W/2T/0L`, `p = 2.148e-05`)**.
+   - **Fixed the `H_Channels` (`q = 4`) regression:** `P2-Hybrid` dropped from **`10.80%` (M8 fixed threshold) to `5.13%`**, tying `P1-Core` (`25/25` ties, `p = 1.0`) and beating `B2` (`12.80%`) by **`-7.67 pp Â± 2.67 pp` (`21W/3T/1L`, `p = 9.033e-05`)**.
+   - At `q = 1`: `P2-Hybrid` (`97.27%`) ties `B2` (`25/25` ties) and beats `P1-Core` (`99.73%`) by **`-2.47 pp Â± 0.50 pp` (`23W/2T/0L`, `p = 2.148e-05`)**.
    - At `q = 2`: `P2-Hybrid` (`91.93%`) beats `B2` (`92.20%`) and `P1-Core` (`95.80%`, **`-3.87 pp`, `25W/0T/0L`, `p = 1.095e-05`**).
    - At `I_Preemption` / `J_CtxSwitch` / `K_EarlyExec`: `P2-Hybrid` achieves `40.67%` (`csw=0`), `40.80%` (`csw=5`), `42.00%` (`csw=15`), and `36.80%` (`actual_min_ratio=0.7`, beating `B2` by `-1.20 pp`, `p = 0.02601`). At `csw = 30 us`, `P1-Core` (`45.20%`) slightly edges `P2-Hybrid` (`46.13%`).
 2. **`M_HybridThreshold` Ablation ([fig14_hybrid_threshold.png](../results/fig14_hybrid_threshold.png)):**
    - At `q = 1`: `k = 1, 2, 4` all hold `97.27%` (matching `B2`); `k = 8` drifts slightly to `97.47%`.
-   - At `q = 4`: `k = 1` → `11.27%`, `k = 2` → `7.53%`, **`k = 4` → `5.13%`**, `k = 8` → `5.13%` (matching `P1-Core`, beating `B2` by `-7.67 pp`, `p = 9.033e-05`).
+   - At `q = 4`: `k = 1` â†’ `11.27%`, `k = 2` â†’ `7.53%`, **`k = 4` â†’ `5.13%`**, `k = 8` â†’ `5.13%` (matching `P1-Core`, beating `B2` by `-7.67 pp`, `p = 9.033e-05`).
    - Thus **`k = 4` per channel** is the empirical knee across both single-channel and 4-channel regimes.
 3. **Stressed Multi-Way Nested Random c-DAGs (`L_RandomCDAG`, [fig13_random_cdag.png](../results/fig13_random_cdag.png)):**
-   - Tightening to `q = 1, CCR = 0.45, slack = 1.25` induced real deadline pressure: `P1-Core` **`11.20%`** (`P1-Backlog` `11.13%`) beats `B5_StaticCAE` (`12.13%`, **`-0.93 pp ± 0.66 pp`, `9W/15T/1L`, `p = 0.02437`**), `B2` (`17.33%`), `B3` (`35.80%`), and `B1` (`37.80%`).
-   - **Honest regression:** In this stressed unsaturated random c-DAG regime (`Net Util ≈ 0.90`), `P2-Hybrid` (`16.80%`) **regresses** vs. `P1-Core` (`+5.60 pp`, `0W/3T/22L`, `p = 3.926e-05`) because transient queue bursts trip hysteresis into job-level EDF.
+   - Tightening to `q = 1, CCR = 0.45, slack = 1.25` induced real deadline pressure: `P1-Core` **`11.20%`** (`P1-Backlog` `11.13%`) beats `B5_StaticCAE` (`12.13%`, **`-0.93 pp Â± 0.66 pp`, `9W/15T/1L`, `p = 0.02437`**), `B2` (`17.33%`), `B3` (`35.80%`), and `B1` (`37.80%`).
+   - **Honest regression:** In this stressed unsaturated random c-DAG regime (`Net Util â‰ˆ 0.90`), `P2-Hybrid` (`16.80%`) **regresses** vs. `P1-Core` (`+5.60 pp`, `0W/3T/22L`, `p = 3.926e-05`) because transient queue bursts trip hysteresis into job-level EDF.
    - **Generator note:** Because `generate_random_cdag()` gives all light arms (`b >= 1`) identical execution/message costs and samples `outer_light` from the same RNG stream, `rand_branches = 2, 3, 4` produce identical active workloads (and identical metrics) while testing larger pruned static graphs.
 4. **Isolated Single-DAG Analytical Bounds (`include/sim/schedulability.hpp`, `src/schedulability.cpp`):**
    - Exact branch-outcome enumeration (budget `<= 4096` combinations; conservative fallback above) computing integer microsecond `len(G)`, `vol_cpu`, `vol_net`, and Graham-style isolated upper bounds `len + ceil((vol_cpu - cp_cpu)/m) + ceil((vol_net - cp_net)/q)`.
    - Validated in `m9_tests.cpp` against `SimulationEngine::run()` on linear, fork-join, mutually-exclusive diamond, and nested random c-DAGs. Clearly framed as **isolated single-DAG** bounds, not multi-job global schedulability proofs.
+
+---
+
+## 9. Milestone 10 Extensions (`P3-TimeHybrid`, Heterogeneous Cores, Graduated Random c-DAGs, Bound Tightness)
+
+Verified with **94/94 CTest tests** and **12,500** paired-seed runs (50 configs x 25 seeds x 10 policies; 16 figures). Empirical only; not schedulability proofs.
+
+1. **Graduated multi-way arms (`L_RandomCDAG`):** arms 1..n-1 now have distinct costs, so `rand_branches = 2, 3, 4` are no longer identical workloads. `P1-Core` beats `B5` at 2/3/4 branches by -0.93 / -0.47 / -1.33 pp (p = 0.024 / 0.408 / 0.004); the 3-branch gain is not significant. `P2-Hybrid` regresses vs `P1-Core` (+5.60 / +3.27 / +5.20 pp, p < 0.01).
+2. **`P3-TimeHybrid` (backlog-time congestion signal, 400 us/channel):** on `L_RandomCDAG` it ties `P1-Core` exactly (25/25 ties) and so avoids `P2-Hybrid`'s regression there (-5.60 / -3.27 / -5.20 pp vs `P2-Hybrid`). The threshold was never tripped in that sweep, so this is "never switches", not proof the signal is better. On `N_Heterogeneous` BigLITTLE at CCR 0.4 it is worse than `P2-Hybrid` (+4.20 pp, 2W/2T/21L, p = 0.0003). No overall winner.
+3. **Heterogeneous cores (`N_Heterogeneous`, 400% total capacity):** at CCR 0.4, BigLITTLE (150/150/50/50) hurts static policies (`B5` 43.80% -> 46.67%, `P1-Core` 42.93% -> 45.20%) while `B2` / `P2-Hybrid` stay near 41%. At CCR 1.5 (network-bound) profiles barely matter. Limitation: NonPreemptive only; unpinned tasks go to the fastest idle core, and urgency analysis still uses nominal WCET.
+4. **Analytical bound tightness (`bound_tightness.csv`, 15 seeds, heavy branch):** mean lower bound 474 us; observed 476 us; upper bound 618 / 583 / 565 / 529 us for (m,q) = (1,1) / (2,1) / (4,1) / (4,2). No violations (the exporter throws on any). The upper bound is 11-30% above observed in this setup.
