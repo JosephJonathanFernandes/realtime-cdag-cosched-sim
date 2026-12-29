@@ -241,6 +241,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "K_EarlyExec": "actual_min_ratio",
         "L_RandomCDAG": "rand_branches",
         "O_ReleaseJitter": "release_jitter_max",
+        "P_Bandwidth": "bandwidth_bps",
     }
 
     for sweep, x_col in sweep_x.items():
@@ -305,7 +306,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
     if not nsub.empty:
         lines.append("## N_Heterogeneous (varying `target_ccr`, `core_profile`)")
         lines.append("")
-        lines.append("| CCR | Profile | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Wall (us) |")
+        lines.append("| CCR | Profile | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Energy |")
         lines.append("| :---: | :---: | :--- | :---: | :---: | :---: | :---: |")
         ngroups = []
         for ccr in sorted(nsub["target_ccr"].unique()):
@@ -323,7 +324,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                         f"| {ccr} | {prof} | {POLICY_LABELS[pol]} "
                         f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
                         f"| {sp['mean_tardiness_us'].mean():.1f} "
-                        f"| {sp['net_util'].mean():.3f} | {sp['wall_time_us'].mean():.0f} |"
+                        f"| {sp['net_util'].mean():.3f} | {sp['total_energy_units'].mean():.0f} |"
                     )
         append_paired_block(ngroups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
         append_paired_block(ngroups, "P4_Hetero", "P1_Core_a0", "P4-Hetero - P1-Core")
@@ -485,6 +486,35 @@ def plot_bound_tightness(bounds_csv: Path, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_energy_pareto(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[(df["sweep"] == "N_Heterogeneous") & (df["target_ccr"] == 0.40)]
+    if sub.empty:
+        return
+    pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
+            "P1_Core_a0", "P2_Hybrid", "P4_Hetero"]
+    fig, ax = plt.subplots(figsize=(8.4, 4.8))
+    for prof, marker in [("Homogeneous", "o"), ("BigLITTLE", "^")]:
+        for pol in pols:
+            s = sub[(sub["core_profile"] == prof) & (sub["policy"] == pol)]
+            if s.empty:
+                continue
+            ax.scatter(
+                s["total_energy_units"].mean() / 1000.0,
+                s["dmr"].mean() * 100.0,
+                color=COLORS.get(pol, "#333333"),
+                marker=marker, s=80, edgecolors="black", linewidths=0.6,
+                label=f"{POLICY_LABELS[pol]} ({prof})",
+            )
+    ax.set_xlabel("Mean Total Energy (k-units)")
+    ax.set_ylabel("Deadline Miss Ratio (%)")
+    ax.set_title("Energy vs. Deadline Miss Ratio (Homogeneous vs. big.LITTLE, CCR=0.40)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=6.8, ncol=2, loc="best")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -532,8 +562,12 @@ def main() -> None:
     plot_sweep(df, "O_ReleaseJitter", "release_jitter_max", "Max Release Jitter Ratio",
                "DMR vs. Sporadic Release Jitter (U=0.85, CCR=0.40, slack=1.45)",
                res_dir / "fig17_release_jitter.png")
+    plot_energy_pareto(df, res_dir / "fig18_energy_pareto.png")
+    plot_sweep(df, "P_Bandwidth", "bandwidth_bps", "Network Bandwidth (bps)",
+               "DMR vs. Network Bandwidth Scaling (Fixed 1 Mbps Workload)",
+               res_dir / "fig19_bandwidth_scaling.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 17 figures and results/summary_report.md.")
+    print("Generated 19 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

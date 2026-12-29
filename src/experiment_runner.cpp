@@ -37,6 +37,7 @@ struct SweepPoint {
     std::size_t hybrid_threshold = 4;
     std::vector<std::uint32_t> core_speeds;
     std::string core_profile = "Homogeneous";
+    BitsPerSec sim_bandwidth_bps = 0;  // 0 = use cfg.bandwidth_bps
 
     SweepPoint(std::string sweep,
                WorkloadConfig c,
@@ -50,7 +51,8 @@ struct SweepPoint {
                std::uint32_t rb = 3,
                std::size_t hthr = 4,
                std::vector<std::uint32_t> speeds = {},
-               std::string profile = "Homogeneous")
+               std::string profile = "Homogeneous",
+               BitsPerSec sim_bw = 0)
         : sweep_name(std::move(sweep)),
           cfg(std::move(c)),
           comm_mode(cm),
@@ -63,7 +65,8 @@ struct SweepPoint {
           rand_branches(rb),
           hybrid_threshold(hthr),
           core_speeds(std::move(speeds)),
-          core_profile(std::move(profile)) {}
+          core_profile(std::move(profile)),
+          sim_bandwidth_bps(sim_bw) {}
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -436,16 +439,24 @@ int main(int argc, char* argv[]) {
         c.release_jitter_max = jit;
         points.push_back({"O_ReleaseJitter", c});
     }
+    // Sweep P: Network Bandwidth Scaling (fixed 1 Mbps-calibrated messages on 0.5..4 Mbps links)
+    for (BitsPerSec bw : {500'000, 1'000'000, 2'000'000, 4'000'000}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 1.5;
+        c.deadline_slack_factor = 1.25;
+        points.push_back({"P_Bandwidth", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive,
+                          1, false, 0, 1.0, false, 3, 4, {}, "Homogeneous", bw});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,policy,"
+    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,p95_tardiness_us,p99_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
-           "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
+           "mean_msg_wait_us,cpu_energy_units,net_energy_units,total_energy_units,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
     out << std::fixed << std::setprecision(6);
 
     const std::size_t total_runs = points.size() * num_seeds * policies.size();
@@ -480,10 +491,12 @@ int main(int argc, char* argv[]) {
                 apply_early_exec(jobs, sp.actual_exec_ratio_min, seed);
             }
 
+            const BitsPerSec eff_bw =
+                (sp.sim_bandwidth_bps > 0) ? sp.sim_bandwidth_bps : sp.cfg.bandwidth_bps;
             for (const std::string& pol_name : policies) {
                 PolicyBundle pb = make_policy(pol_name, sp.hybrid_threshold);
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
-                                     sp.cfg.bandwidth_bps, *pb.net, sp.num_channels);
+                                     eff_bw, *pb.net, sp.num_channels);
                 eng.set_comm_mode(sp.comm_mode);
                 eng.set_exec_mode(sp.exec_mode);
                 eng.set_context_switch_us(sp.context_switch_us);
@@ -526,6 +539,7 @@ int main(int argc, char* argv[]) {
                     << seed << ","
                     << sp.cfg.num_cores << ","
                     << sp.num_channels << ","
+                    << eff_bw << ","
                     << sp.cfg.target_utilization << ","
                     << sp.cfg.target_ccr << ","
                     << sp.cfg.branch_asymmetry << ","
@@ -552,6 +566,9 @@ int main(int argc, char* argv[]) {
                     << cpu_util << ","
                     << res.network_metrics.network_utilization << ","
                     << res.network_metrics.mean_queue_wait_us << ","
+                    << res.metrics.cpu_energy_units << ","
+                    << res.metrics.net_energy_units << ","
+                    << res.metrics.total_energy_units << ","
                     << res.metrics.cpu_schedule_decisions << ","
                     << res.metrics.net_schedule_decisions << ","
                     << res.metrics.branch_recomputes << ","

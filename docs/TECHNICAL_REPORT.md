@@ -68,7 +68,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m9_tests` | Channel-normalized `P2-Hybrid` hysteresis & dual heaps, preemptive view refresh, analytical isolated-DAG bounds | 6 | **Passed** |
 | `m10_tests` | Graduated multi-way c-DAG arms, `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, bound tightness | 6 | **Passed** |
 | `m11_tests` | `P4-Hetero` `select_core` hook, big-core preservation, `p95`/`p99` tardiness percentiles, `release_jitter_max` | 4 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **98** | **98/98 Passed** |
+| `m12_tests` | Cubic CMOS energy model, work-conserving `P4-Hetero` empty-queue guard, monotonic bandwidth scaling | 3 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **101** | **101/101 Passed** |
 
 ---
 
@@ -186,3 +187,16 @@ Verified with **98/98 CTest tests** (13.79 sec, -Wall -Wextra -Wpedantic -Werror
 2. **`P4-Hetero` Slack-Preserving Heterogeneous Dispatch (N_Heterogeneous, honest negative result under high load):**
    - While P4-Hetero eliminates misses in isolated/light contention (m11_tests), under high multi-job load (U = 0.85, CCR = 0.40, BigLITTLE {150,150,50,50}) it **regresses** vs. greedy fastest-core P1-Core (48.40% vs. 45.20%, +3.20 pp, 5W/5T/15L, p = 0.00535).
    - **Root cause:** Using zero-contention LCT^dyn to steer tasks onto 50% LITTLE cores leaves 150% BIG cores momentarily idle and doubles task duration (2x C_v), sacrificing aggregate throughput when the queue is saturated.
+
+---
+
+## 11. Milestone 12 Extensions (Energy Model, Work-Conserving `P4-Hetero`, & Bandwidth Scaling)
+
+Verified with **101/101 CTest tests** (16.26 sec, -Wall -Wextra -Wpedantic -Werror) and **15,950** paired-seed runs (58 configs × 25 seeds × 11 policies; 19 figures).
+
+1. **Work-Conserving `P4-Hetero` Fix (N_Heterogeneous):**
+   - Adding has_ready_tasks() to HeteroAwareCPUScheduler::select_core() eliminated M11's +3.20 pp (p = 0.00535) regression on BigLITTLE (CCR = 0.40): P4-Hetero improved from 48.40% to 45.27%, statistically tying P1-Core (45.20%, +0.07 pp ± 0.89 pp, p = 0.889).
+2. **Cubic CMOS Energy Model ([fig18_energy_pareto.png](../results/fig18_energy_pareto.png)):**
+   - Under P(s) = (s/100)^3 + 0.05 idle and P_net = 0.5 per channel-us, BigLITTLE {150,150,50,50} consumes ~1.68x more total energy than Homogeneous (~30.2k vs. ~17.9k units at CCR = 0.40) because most tasks run on 150% cores.
+3. **Network Bandwidth Scaling (P_Bandwidth, [fig19_bandwidth_scaling.png](../results/fig19_bandwidth_scaling.png)):**
+   - Scaling B from  .5 to 4.0 Mbps on a fixed workload drops DMR from 99–100% ( .5 Mbps) to 2.13% (P1-Core, P3-TimeHybrid), 2.33% (B5), 2.60% (B2), 11.53% (B1), and 37.80% (B3) at 4.0 Mbps, reproducing the exact saturated-to-unsaturated policy crossover.

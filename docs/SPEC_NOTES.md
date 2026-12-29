@@ -137,3 +137,8 @@ Explicitly deferred to later milestones:
 - **`ICPUScheduler::select_core` & `P4-Hetero`:** Optional hook receiving `(task, idle_cores, core_speeds_pct, now_us)`; returning `std::nullopt` preserves fastest-idle-core fallback. `HeteroAwareCPUScheduler` places tasks on the slowest idle core satisfying `now_us + scaled_exec(C_v, s) <= LCT^dyn(v)`.
 - **Tail Tardiness Percentiles:** `SimulationMetrics` records integer nearest-rank `p95_tardiness_us` and `p99_tardiness_us` over completed jobs.
 - **Release Jitter:** `WorkloadConfig::release_jitter_max` (default `0.35`, valid in `[0.0, 1.0)`) controls per-job arrival perturbation.
+
+## 13. Milestone 12 Extensions
+
+- **Energy Accounting:** Post-run normalized `cpu_energy_units` (`(s/100)^3` active + `0.05` idle leakage per core-us), `net_energy_units` (`0.5` per channel serialization us), and `total_energy_units` in `SimulationMetrics`.
+- **Work-Conserving `P4-Hetero`:** `HeteroAwareCPUScheduler::select_core` returns `std::nullopt` when `!has_ready_tasks()` so fast BIG cores are never left idle.
