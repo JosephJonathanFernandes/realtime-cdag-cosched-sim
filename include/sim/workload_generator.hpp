@@ -20,6 +20,7 @@ struct WorkloadConfig {
     TimeUs prop_latency_us = 10;           // Per-edge propagation latency (non-zero edges)
     double deadline_slack_factor = 1.25;   // D_k = round(factor * wc_crit_path_us)
     bool correlated_topology = true;       // true: parallel compute + correlated branch
+    double release_jitter_max = 0.35;      // Max fractional inter-arrival jitter in [0, 1)
 };
 
 struct GeneratedJob {

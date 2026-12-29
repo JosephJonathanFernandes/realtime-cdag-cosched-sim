@@ -63,6 +63,11 @@ void validate_config(const WorkloadConfig& cfg) {
         throw std::invalid_argument(
             "WorkloadConfig::deadline_slack_factor must be finite and > 0.");
     }
+    if (cfg.release_jitter_max < 0.0 || cfg.release_jitter_max >= 1.0 ||
+        std::isnan(cfg.release_jitter_max)) {
+        throw std::invalid_argument(
+            "WorkloadConfig::release_jitter_max must be in [0.0, 1.0).");
+    }
 }
 
 }  // namespace
@@ -74,7 +79,8 @@ std::vector<GeneratedJob> generate_workload(const WorkloadConfig& cfg,
     std::mt19937_64 rng(seed);
     std::uniform_int_distribution<TimeUs> base_exec_dist(25, 65);
     std::uniform_real_distribution<double> prob_dist(0.0, 1.0);
-    std::uniform_real_distribution<double> jitter_dist(0.0, 0.35);
+    std::uniform_real_distribution<double> jitter_dist(
+        0.0, cfg.release_jitter_max > 0.0 ? cfg.release_jitter_max : 0.0);
 
     struct DraftJob {
         JobId id = 0;
@@ -116,7 +122,7 @@ std::vector<GeneratedJob> generate_workload(const WorkloadConfig& cfg,
         dj.wc_comm_budget_us = static_cast<TimeUs>(
             std::llround(cfg.target_ccr * static_cast<double>(dj.wc_cpu_work_us)));
         dj.outcome = (prob_dist(rng) < cfg.light_branch_prob) ? 1u : 0u;
-        dj.jitter_frac = jitter_dist(rng);
+        dj.jitter_frac = (cfg.release_jitter_max > 0.0) ? jitter_dist(rng) : 0.0;
         total_wc_cpu += dj.wc_cpu_work_us;
         drafts.push_back(std::move(dj));
     }
