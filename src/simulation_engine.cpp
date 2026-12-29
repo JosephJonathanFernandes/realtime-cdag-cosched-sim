@@ -34,7 +34,9 @@ enum class EdgeStatus : std::uint8_t {
 }  // namespace
 
 SimulationEngine::SimulationEngine(std::uint32_t num_cores, ICPUScheduler& scheduler)
-    : num_cores_(num_cores), scheduler_(scheduler) {
+    : num_cores_(num_cores),
+      scheduler_(scheduler),
+      core_speeds_pct_(num_cores, 100u) {
     if (num_cores_ == 0) {
         throw std::invalid_argument("SimulationEngine requires at least 1 CPU core.");
     }
@@ -49,7 +51,8 @@ SimulationEngine::SimulationEngine(std::uint32_t num_cores, ICPUScheduler& sched
       network_enabled_(true),
       network_bandwidth_bps_(network_bandwidth_bps),
       num_channels_(num_channels),
-      net_scheduler_(&net_scheduler) {
+      net_scheduler_(&net_scheduler),
+      core_speeds_pct_(num_cores, 100u) {
     if (num_cores_ == 0) {
         throw std::invalid_argument("SimulationEngine requires at least 1 CPU core.");
     }
@@ -71,6 +74,21 @@ void SimulationEngine::set_context_switch_us(TimeUs overhead_us) {
             std::to_string(overhead_us));
     }
     context_switch_us_ = overhead_us;
+}
+
+void SimulationEngine::set_core_speeds(const std::vector<std::uint32_t>& speeds_pct) {
+    if (speeds_pct.size() != static_cast<std::size_t>(num_cores_)) {
+        throw std::invalid_argument(
+            "set_core_speeds: expected " + std::to_string(num_cores_) +
+            " entries, got " + std::to_string(speeds_pct.size()) + ".");
+    }
+    for (std::uint32_t s : speeds_pct) {
+        if (s == 0) {
+            throw std::invalid_argument(
+                "set_core_speeds: all core speeds must be strictly positive (> 0).");
+        }
+    }
+    core_speeds_pct_ = speeds_pct;
 }
 
 void SimulationEngine::add_dag(const DAG& dag) {
@@ -142,6 +160,41 @@ void SimulationEngine::add_dag(const DAG& dag, const BranchOutcomeMap& branch_ou
 }
 
 SimulationResult SimulationEngine::run() {
+    bool is_heterogeneous = false;
+    for (std::uint32_t s : core_speeds_pct_) {
+        if (s != 100u) {
+            is_heterogeneous = true;
+            break;
+        }
+    }
+    if (is_heterogeneous && exec_mode_ == ExecMode::Preemptive) {
+        throw std::invalid_argument(
+            "Heterogeneous core speeds are currently supported only in ExecMode::NonPreemptive.");
+    }
+
+    auto scale_exec_for_core = [&](TimeUs base_us, CoreId c) -> TimeUs {
+        const std::uint32_t sp = core_speeds_pct_.at(c);
+        if (sp == 100u) {
+            return base_us;
+        }
+        const std::uint64_t b = static_cast<std::uint64_t>(base_us);
+        const std::uint64_t s = static_cast<std::uint64_t>(sp);
+        const std::uint64_t kMaxTime =
+            static_cast<std::uint64_t>(std::numeric_limits<TimeUs>::max());
+        const std::uint64_t q = b / s;
+        const std::uint64_t r = b % s;
+        if (q > kMaxTime / 100ULL) {
+            throw std::overflow_error("Scaled execution time overflow on heterogeneous core.");
+        }
+        const std::uint64_t whole = q * 100ULL;
+        const std::uint64_t frac = (r == 0ULL) ? 0ULL : ((r * 100ULL - 1ULL) / s + 1ULL);
+        if (frac > kMaxTime - whole) {
+            throw std::overflow_error("Scaled execution time overflow on heterogeneous core.");
+        }
+        const std::uint64_t scaled = whole + frac;
+        return static_cast<TimeUs>(scaled > 0ULL ? scaled : 1ULL);
+    };
+
     SimulationResult result;
     CPUResourceManager cpu(num_cores_);
     std::unique_ptr<NetworkResourceManager> net;
@@ -646,7 +699,16 @@ SimulationResult SimulationEngine::run() {
                 }
                 core_id = *task.pinned_core;
             } else {
-                const auto maybe_core = cpu.find_idle_core();
+                std::optional<CoreId> maybe_core;
+                for (CoreId c = 0; c < num_cores_; ++c) {
+                    if (!cpu.is_core_idle(c)) {
+                        continue;
+                    }
+                    if (!maybe_core.has_value() ||
+                        core_speeds_pct_[c] > core_speeds_pct_[*maybe_core]) {
+                        maybe_core = c;
+                    }
+                }
                 if (!maybe_core.has_value()) {
                     deferred_pinned.push_back(ref);
                     break;
@@ -654,7 +716,7 @@ SimulationResult SimulationEngine::run() {
                 core_id = *maybe_core;
             }
             const auto key = std::make_pair(ref.job_id, ref.task_id);
-            const TimeUs exec_time = remaining_exec_us.at(key);
+            const TimeUs exec_time = scale_exec_for_core(remaining_exec_us.at(key), core_id);
             ++cpu_decisions;
             const TimeUs finish_us = checked_add_time(
                 now_us, exec_time,

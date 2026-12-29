@@ -160,6 +160,12 @@ public:
     void set_context_switch_us(TimeUs overhead_us);
     TimeUs context_switch_us() const { return context_switch_us_; }
 
+    // Configures per-core relative speed percentages (100 = nominal speed).
+    // Requires speeds_pct.size() == num_cores and every entry > 0.
+    // Heterogeneous speeds (any entry != 100) are supported in NonPreemptive mode.
+    void set_core_speeds(const std::vector<std::uint32_t>& speeds_pct);
+    const std::vector<std::uint32_t>& core_speeds() const { return core_speeds_pct_; }
+
     // Validates and registers an unconditional DAG job. Throws std::invalid_argument
     // if DAG is invalid, contains branch nodes (use the 2-arg overload), job_id is
     // already registered, or CPU-only mode receives a DAG with network cost.
@@ -181,6 +187,7 @@ private:
     CommMode comm_mode_ = CommMode::AlwaysNetwork;
     ExecMode exec_mode_ = ExecMode::NonPreemptive;
     TimeUs context_switch_us_ = 0;
+    std::vector<std::uint32_t> core_speeds_pct_;
     ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
 };
