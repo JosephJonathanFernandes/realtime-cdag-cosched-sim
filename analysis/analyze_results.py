@@ -26,6 +26,7 @@ POLICY_ORDER = [
     "P1_Backlog_a10",
     "P2_Hybrid",
     "P3_TimeHybrid",
+    "P4_Hetero",
 ]
 
 POLICY_LABELS = {
@@ -39,6 +40,7 @@ POLICY_LABELS = {
     "P1_Backlog_a10": "P1-Backlog (a=1.0)",
     "P2_Hybrid": "P2-Hybrid",
     "P3_TimeHybrid": "P3-TimeHybrid",
+    "P4_Hetero": "P4-Hetero",
 }
 
 COLORS = {
@@ -52,6 +54,7 @@ COLORS = {
     "P1_Backlog_a10": "#d62728",
     "P2_Hybrid": "#17becf",
     "P3_TimeHybrid": "#e377c2",
+    "P4_Hetero": "#393b79",
 }
 
 
@@ -237,14 +240,15 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "J_CtxSwitch": "ctx_switch_us",
         "K_EarlyExec": "actual_min_ratio",
         "L_RandomCDAG": "rand_branches",
+        "O_ReleaseJitter": "release_jitter_max",
     }
 
     for sweep, x_col in sweep_x.items():
         sub = df[df["sweep"] == sweep]
         lines.append(f"## {sweep} (varying `{x_col}`)")
         lines.append("")
-        lines.append("| " + x_col + " | Policy | DMR (%) ±95% CI | Mean Tard. (us) | Net Util | Wall (us) |")
-        lines.append("| :---: | :--- | :---: | :---: | :---: | :---: |")
+        lines.append("| " + x_col + " | Policy | DMR (%) ±95% CI | Mean Tard. (us) | P95 Tard. (us) | Net Util | Wall (us) |")
+        lines.append("| :---: | :--- | :---: | :---: | :---: | :---: | :---: |")
         sx_groups = []
         for xval in sorted(sub[x_col].unique()):
             sx = sub[sub[x_col] == xval]
@@ -258,11 +262,12 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                 dmr_m = sp["dmr"].mean() * 100.0
                 dmr_ci = ci95(sp["dmr"]) * 100.0
                 tard_m = sp["mean_tardiness_us"].mean()
+                p95_m = sp["p95_tardiness_us"].mean()
                 nutil = sp["net_util"].mean()
                 wall = sp["wall_time_us"].mean()
                 lines.append(
                     f"| {xval} | {POLICY_LABELS[pol]} | {dmr_m:.2f} ± {dmr_ci:.2f} "
-                    f"| {tard_m:.1f} | {nutil:.3f} | {wall:.0f} |"
+                    f"| {tard_m:.1f} | {p95_m:.1f} | {nutil:.3f} | {wall:.0f} |"
                 )
         append_paired_block(sx_groups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
         append_paired_block(sx_groups, "P2_Hybrid", "B2_GEDF_EDFNet", "P2-Hybrid - B2_GEDF_EDFNet")
@@ -310,7 +315,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     continue
                 ngroups.append((f"CCR={ccr},{prof}", sx))
                 for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
-                            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid"]:
+                            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid", "P4_Hetero"]:
                     sp = sx[sx["policy"] == pol]
                     if sp.empty:
                         continue
@@ -321,6 +326,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                         f"| {sp['net_util'].mean():.3f} | {sp['wall_time_us'].mean():.0f} |"
                     )
         append_paired_block(ngroups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
+        append_paired_block(ngroups, "P4_Hetero", "P1_Core_a0", "P4-Hetero - P1-Core")
         append_paired_block(ngroups, "P3_TimeHybrid", "P2_Hybrid", "P3-TimeHybrid - P2-Hybrid")
         lines.append("")
 
@@ -422,7 +428,7 @@ def plot_heterogeneous(df: pd.DataFrame, out_path: Path) -> None:
         return
     ccrs = sorted(sub["target_ccr"].unique())
     pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
-            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid"]
+            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid", "P4_Hetero"]
     fig, axes = plt.subplots(1, len(ccrs), figsize=(11.0, 4.6), sharey=False)
     if len(ccrs) == 1:
         axes = [axes]
@@ -523,8 +529,11 @@ def main() -> None:
     plot_hybrid_threshold(df, res_dir / "fig14_hybrid_threshold.png")
     plot_heterogeneous(df, res_dir / "fig15_heterogeneous.png")
     plot_bound_tightness(res_dir / "bound_tightness.csv", res_dir / "fig16_bound_tightness.png")
+    plot_sweep(df, "O_ReleaseJitter", "release_jitter_max", "Max Release Jitter Ratio",
+               "DMR vs. Sporadic Release Jitter (U=0.85, CCR=0.40, slack=1.45)",
+               res_dir / "fig17_release_jitter.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 16 figures and results/summary_report.md.")
+    print("Generated 17 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

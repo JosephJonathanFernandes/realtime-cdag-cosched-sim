@@ -131,3 +131,9 @@ Explicitly deferred to later milestones:
 - **`HybridMetric`:** `QueueCount` (default, P2-Hybrid) or `BacklogTimeUs` (P3-TimeHybrid). For `BacklogTimeUs` the CPU side uses `channel_residual_us + sum(ser_time_us) / q`; the network side tracks queued serialization time via `compute_serialization_time_us`. Enter threshold is in us per channel; exit is `max(1, enter/2)`.
 - **Heterogeneous cores:** `set_core_speeds(pct)` (size == cores, all > 0). Duration on core c is `ceil(base*100/speed)` (min 1). Unpinned tasks use the fastest idle core (lowest id on ties). `ExecMode::Preemptive` with non-100 speeds throws `std::invalid_argument`.
 - **Graduated arms:** for `num_branches >= 3` intermediate outer arms interpolate from light up to light + 0.55*(heavy - light).
+
+## 12. Milestone 11 Extensions
+
+- **`ICPUScheduler::select_core` & `P4-Hetero`:** Optional hook receiving `(task, idle_cores, core_speeds_pct, now_us)`; returning `std::nullopt` preserves fastest-idle-core fallback. `HeteroAwareCPUScheduler` places tasks on the slowest idle core satisfying `now_us + scaled_exec(C_v, s) <= LCT^dyn(v)`.
+- **Tail Tardiness Percentiles:** `SimulationMetrics` records integer nearest-rank `p95_tardiness_us` and `p99_tardiness_us` over completed jobs.
+- **Release Jitter:** `WorkloadConfig::release_jitter_max` (default `0.35`, valid in `[0.0, 1.0)`) controls per-job arrival perturbation.

@@ -18,6 +18,7 @@ Discrete-event C++17 simulator for investigating real-time co-scheduling and bra
 - [x] **Extensions & Phase 10:** `CommMode::LocalityAware` (`pinned_core`), `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, `P2-Hybrid` congestion-adaptive co-scheduler, `O(log N)` versioned heaps, multi-way nested random c-DAG generator, GitHub Actions CI, and [Technical Report](docs/TECHNICAL_REPORT.md).
 - [x] **Milestone 9:** Channel-normalized `P2-Hybrid` with hysteresis & `O(log N)` dual heaps, preemptive network-view refresh, isolated single-DAG analytical response-time bounds (`schedulability.hpp/.cpp`), `M_HybridThreshold` ablation, stressed `L_RandomCDAG`, paired Wilcoxon signed-rank `p`-values, **14 figures**, **10,350** simulation runs, and **88 GoogleTests**.
 - [x] **Milestone 10:** `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, graduated multi-way random c-DAGs, bound-tightness export, **16 figures**, **12,500** runs, **94 GoogleTests**.
+- [x] **Milestone 11:** `select_core` heterogeneous dispatch hook (`P4-Hetero`), `p95`/`p99` tardiness percentiles, configurable `release_jitter_max` (`O_ReleaseJitter`), **17 figures**, **14,850** runs, **98 GoogleTests**.
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
@@ -41,4 +42,5 @@ python analysis\analyze_results.py
 - [Technical Report (Phase 10 + M9 Synthesis)](docs/TECHNICAL_REPORT.md)
 - [Specification Notes (M1â€“M9 Decisions)](docs/SPEC_NOTES.md)
 - [Empirical Experiment Summary (Sweeps Aâ€“M, Wilcoxon p-values)](results/summary_report.md)
+
 

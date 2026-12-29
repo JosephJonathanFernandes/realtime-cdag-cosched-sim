@@ -145,6 +145,10 @@ PolicyBundle make_policy(const std::string& name, std::size_t hybrid_threshold =
             400, b.shared.get(), HybridMetric::BacklogTimeUs);
         b.net = std::make_unique<HybridCongestionNetworkScheduler>(
             400, b.shared.get(), HybridMetric::BacklogTimeUs);
+    } else if (name == "P4_Hetero") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<HeteroAwareCPUScheduler>(0.0, b.shared.get());
+        b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
     } else {
         throw std::invalid_argument("Unknown policy: " + name);
     }
@@ -302,7 +306,8 @@ int main(int argc, char* argv[]) {
         "P1_Backlog_a05",
         "P1_Backlog_a10",
         "P2_Hybrid",
-        "P3_TimeHybrid"
+        "P3_TimeHybrid",
+        "P4_Hetero"
     };
 
     std::vector<SweepPoint> points;
@@ -423,14 +428,22 @@ int main(int argc, char* argv[]) {
                           ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
                           {150u, 150u, 50u, 50u}, "BigLITTLE"});
     }
+    // Sweep O: Sporadic Release Jitter Sensitivity (release_jitter_max)
+    for (double jit : {0.0, 0.35, 0.70, 0.95}) {
+        WorkloadConfig c = base_cfg();
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        c.release_jitter_max = jit;
+        points.push_back({"O_ReleaseJitter", c});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,policy,"
-           "total_jobs,deadline_misses,dmr,mean_tardiness_us,max_obs_tardiness_us,"
+    out << "sweep,seed,num_cores,num_channels,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,policy,"
+           "total_jobs,deadline_misses,dmr,mean_tardiness_us,p95_tardiness_us,p99_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
     out << std::fixed << std::setprecision(6);
@@ -524,11 +537,14 @@ int main(int argc, char* argv[]) {
                     << sp.rand_branches << ","
                     << sp.hybrid_threshold << ","
                     << sp.core_profile << ","
+                    << sp.cfg.release_jitter_max << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","
                     << res.metrics.deadline_miss_ratio << ","
                     << res.metrics.mean_tardiness_us << ","
+                    << res.metrics.p95_tardiness_us << ","
+                    << res.metrics.p99_tardiness_us << ","
                     << res.metrics.max_observed_tardiness_us << ","
                     << mean_lat << ","
                     << max_lat << ","

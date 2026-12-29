@@ -67,7 +67,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m8_tests` | `P2-Hybrid` threshold/hysteresis, `context_switch_us`, `actual_exec_time_us <= WCET`, random c-DAGs, heap scaling | 6 | **Passed** |
 | `m9_tests` | Channel-normalized `P2-Hybrid` hysteresis & dual heaps, preemptive view refresh, analytical isolated-DAG bounds | 6 | **Passed** |
 | `m10_tests` | Graduated multi-way c-DAG arms, `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, bound tightness | 6 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **94** | **94/94 Passed** |
+| `m11_tests` | `P4-Hetero` `select_core` hook, big-core preservation, `p95`/`p99` tardiness percentiles, `release_jitter_max` | 4 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **98** | **98/98 Passed** |
 
 ---
 
@@ -172,3 +173,16 @@ Verified with **94/94 CTest tests** and **12,500** paired-seed runs (50 configs 
 2. **`P3-TimeHybrid` (backlog-time congestion signal, 400 us/channel):** on `L_RandomCDAG` it ties `P1-Core` exactly (25/25 ties) and so avoids `P2-Hybrid`'s regression there (-5.60 / -3.27 / -5.20 pp vs `P2-Hybrid`). The threshold was never tripped in that sweep, so this is "never switches", not proof the signal is better. On `N_Heterogeneous` BigLITTLE at CCR 0.4 it is worse than `P2-Hybrid` (+4.20 pp, 2W/2T/21L, p = 0.0003). No overall winner.
 3. **Heterogeneous cores (`N_Heterogeneous`, 400% total capacity):** at CCR 0.4, BigLITTLE (150/150/50/50) hurts static policies (`B5` 43.80% -> 46.67%, `P1-Core` 42.93% -> 45.20%) while `B2` / `P2-Hybrid` stay near 41%. At CCR 1.5 (network-bound) profiles barely matter. Limitation: NonPreemptive only; unpinned tasks go to the fastest idle core, and urgency analysis still uses nominal WCET.
 4. **Analytical bound tightness (`bound_tightness.csv`, 15 seeds, heavy branch):** mean lower bound 474 us; observed 476 us; upper bound 618 / 583 / 565 / 529 us for (m,q) = (1,1) / (2,1) / (4,1) / (4,2). No violations (the exporter throws on any). The upper bound is 11-30% above observed in this setup.
+
+---
+
+## 10. Milestone 11 Extensions (`P4-Hetero`, Tail Tardiness `P95/P99`, & Sporadic Release Jitter)
+
+Verified with **98/98 CTest tests** (13.79 sec, -Wall -Wextra -Wpedantic -Werror) and **14,850** paired-seed runs (54 configs × 25 seeds × 11 policies; 17 figures).
+
+1. **Sporadic Release Jitter (`O_ReleaseJitter`, [fig17_release_jitter.png](../results/fig17_release_jitter.png)):**
+   - Introducing release jitter ( .0 -> 0.35 -> 0.70 -> 0.95) raises DMR across all policies (e.g., P1-Core: 28.27% -> 42.93% -> 43.07% -> 42.53%) and raises P95 tardiness from 120.8 us to 179.8–182.1 us (B3 reaches 2,730.4 us P95 tardiness).
+   - P1-Core consistently beats B5_StaticCAE at every jitter level: -1.93 pp (p = 0.00035) at  .0, -0.87 pp (p = 0.035) at  .35, -0.93 pp (p = 0.013) at  .70, and -1.47 pp (p = 0.00078) at  .95.
+2. **`P4-Hetero` Slack-Preserving Heterogeneous Dispatch (N_Heterogeneous, honest negative result under high load):**
+   - While P4-Hetero eliminates misses in isolated/light contention (m11_tests), under high multi-job load (U = 0.85, CCR = 0.40, BigLITTLE {150,150,50,50}) it **regresses** vs. greedy fastest-core P1-Core (48.40% vs. 45.20%, +3.20 pp, 5W/5T/15L, p = 0.00535).
+   - **Root cause:** Using zero-contention LCT^dyn to steer tasks onto 50% LITTLE cores leaves 150% BIG cores momentarily idle and doubles task duration (2x C_v), sacrificing aggregate throughput when the queue is saturated.
