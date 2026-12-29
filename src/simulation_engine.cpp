@@ -982,6 +982,33 @@ SimulationResult SimulationEngine::run() {
     metrics.branch_recomputes = branch_recomputes;
     metrics.cpu_preemptions = cpu_preemptions;
     metrics.total_context_switch_us = total_ctx_switch;
+
+    // Normalized energy accounting (post-run, zero impact on integer timestamps):
+    // Active CPU power P(s) = (s / 100)^3 per us; idle CPU leakage = 0.05 per us.
+    // Network active serialization power = 0.5 per occupied channel-us.
+    std::vector<TimeUs> core_busy_us(num_cores_, 0);
+    double active_cpu_energy = 0.0;
+    for (const ExecutionInterval& iv : result.cpu_history) {
+        const TimeUs dur = iv.end_us - iv.start_us;
+        if (dur <= 0) {
+            continue;
+        }
+        core_busy_us[iv.core_id] += dur;
+        const double ratio = static_cast<double>(core_speeds_pct_[iv.core_id]) / 100.0;
+        active_cpu_energy += static_cast<double>(dur) * (ratio * ratio * ratio);
+    }
+    double idle_cpu_energy = 0.0;
+    for (CoreId c = 0; c < num_cores_; ++c) {
+        const TimeUs idle_us =
+            (result.makespan_us > core_busy_us[c]) ? (result.makespan_us - core_busy_us[c]) : 0;
+        idle_cpu_energy += 0.05 * static_cast<double>(idle_us);
+    }
+    metrics.cpu_energy_units = active_cpu_energy + idle_cpu_energy;
+    metrics.net_energy_units =
+        network_enabled_ ? (0.5 * static_cast<double>(result.network_metrics.network_busy_time_us))
+                         : 0.0;
+    metrics.total_energy_units = metrics.cpu_energy_units + metrics.net_energy_units;
+
     result.metrics = metrics;
 
     return result;

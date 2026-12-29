@@ -1003,7 +1003,9 @@ std::optional<CoreId> HeteroAwareCPUScheduler::select_core(
     const std::vector<CoreId>& idle_cores,
     const std::vector<std::uint32_t>& core_speeds_pct,
     TimeUs now_us) const {
-    if (idle_cores.size() <= 1) {
+    if (idle_cores.size() <= 1 || !has_ready_tasks()) {
+        // Work-conserving guard: never leave a fast BIG core idle when no other
+        // ready task is waiting to use it.
         return std::nullopt;
     }
     std::uint32_t min_s = core_speeds_pct[idle_cores.front()];

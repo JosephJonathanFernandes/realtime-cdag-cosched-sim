@@ -118,6 +118,11 @@ struct SimulationMetrics {
     std::size_t branch_recomputes = 0;
     std::size_t cpu_preemptions = 0;
     TimeUs total_context_switch_us = 0;
+    // Normalized dynamic + idle energy units (P_cpu(s) = (s/100)^3 active + 0.05 idle;
+    // P_net = 0.5 per active channel serialization us).
+    double cpu_energy_units = 0.0;
+    double net_energy_units = 0.0;
+    double total_energy_units = 0.0;
 };
 
 struct SimulationResult {
