@@ -276,17 +276,25 @@ private:
     std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef> active_;
 };
 
-// P2-Hybrid: Channel-Normalized Congestion-Adaptive Co-Scheduler with Hysteresis
-// and O(log N) dual heaps.
+// Congestion signal used by P2-Hybrid / P3-TimeHybrid.
+enum class HybridMetric : std::uint8_t {
+    QueueCount = 0,     // Queued message count (P2-Hybrid)
+    BacklogTimeUs = 1   // Estimated per-channel drain time in microseconds (P3-TimeHybrid)
+};
+
+// P2-Hybrid / P3-TimeHybrid: Channel-Normalized Congestion-Adaptive Co-Scheduler
+// with Hysteresis and O(log N) dual heaps.
 // Switches between branch-adaptive LST^dyn / LMS^dyn (unsaturated) and job-level
 // absolute deadline d_k (congested), using:
-//   enter_threshold = per_channel_threshold * max(1, num_channels)
-//   exit_threshold  = (per_channel_threshold == 0) ? 0 : max(1, enter_threshold / 2)
+//   QueueCount:    enter = k * max(1, num_channels), exit = max(1, enter / 2)
+//   BacklogTimeUs: enter = k (us/channel),           exit = max(1, k / 2)
 class HybridCongestionCPUScheduler : public ICPUScheduler {
 public:
     explicit HybridCongestionCPUScheduler(std::size_t per_channel_threshold = 4,
-                                          BranchAdaptiveSharedState* shared = nullptr);
+                                          BranchAdaptiveSharedState* shared = nullptr,
+                                          HybridMetric metric = HybridMetric::QueueCount);
 
+    HybridMetric metric() const { return metric_; }
     std::size_t enter_threshold() const;
     std::size_t exit_threshold() const;
     std::size_t congestion_threshold() const { return enter_threshold(); }
@@ -325,11 +333,12 @@ private:
         bool operator()(const EdfEntry& a, const EdfEntry& b) const;
     };
     const DAGUrgencyTable& table_for(JobId job_id) const;
-    void update_congestion_state(std::size_t q_len);
+    void update_congestion_state(std::size_t signal);
     void discard_stale_lst_top();
     void discard_stale_edf_top();
 
     std::size_t per_channel_threshold_ = 4;
+    HybridMetric metric_ = HybridMetric::QueueCount;
     std::uint32_t num_channels_ = 1;
     std::size_t queued_net_count_ = 0;
     bool congested_ = false;
@@ -344,8 +353,10 @@ private:
 class HybridCongestionNetworkScheduler : public INetworkScheduler {
 public:
     explicit HybridCongestionNetworkScheduler(std::size_t per_channel_threshold = 4,
-                                              BranchAdaptiveSharedState* shared = nullptr);
+                                              BranchAdaptiveSharedState* shared = nullptr,
+                                              HybridMetric metric = HybridMetric::QueueCount);
 
+    HybridMetric metric() const { return metric_; }
     std::size_t enter_threshold() const;
     std::size_t exit_threshold() const;
     std::size_t congestion_threshold() const { return enter_threshold(); }
@@ -383,12 +394,16 @@ private:
         bool operator()(const EdfEntry& a, const EdfEntry& b) const;
     };
     const DAGUrgencyTable& table_for(JobId job_id) const;
-    void update_congestion_state(std::size_t q_len);
+    std::size_t current_signal() const;
+    void update_congestion_state(std::size_t signal);
     void discard_stale_lms_top();
     void discard_stale_edf_top();
 
     std::size_t per_channel_threshold_ = 4;
+    HybridMetric metric_ = HybridMetric::QueueCount;
     std::uint32_t num_channels_ = 1;
+    BitsPerSec bandwidth_bps_ = 0;
+    TimeUs queued_ser_us_ = 0;
     bool congested_ = false;
     BranchAdaptiveSharedState owned_state_;
     BranchAdaptiveSharedState* state_ = nullptr;

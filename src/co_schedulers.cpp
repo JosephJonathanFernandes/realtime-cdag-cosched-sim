@@ -1,8 +1,11 @@
 #include "sim/co_schedulers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <tuple>
+
+#include "sim/network_manager.hpp"
 
 namespace sim {
 
@@ -625,12 +628,17 @@ bool HybridCongestionCPUScheduler::EdfGreater::operator()(const EdfEntry& a,
 
 HybridCongestionCPUScheduler::HybridCongestionCPUScheduler(
     std::size_t per_channel_threshold,
-    BranchAdaptiveSharedState* shared)
+    BranchAdaptiveSharedState* shared,
+    HybridMetric metric)
     : per_channel_threshold_(per_channel_threshold),
+      metric_(metric),
       congested_(per_channel_threshold == 0),
       state_(shared ? shared : &owned_state_) {}
 
 std::size_t HybridCongestionCPUScheduler::enter_threshold() const {
+    if (metric_ == HybridMetric::BacklogTimeUs) {
+        return per_channel_threshold_;
+    }
     return per_channel_threshold_ *
            static_cast<std::size_t>(num_channels_ > 0 ? num_channels_ : 1u);
 }
@@ -643,12 +651,12 @@ std::size_t HybridCongestionCPUScheduler::exit_threshold() const {
     return half > 0 ? half : 1;
 }
 
-void HybridCongestionCPUScheduler::update_congestion_state(std::size_t q_len) {
+void HybridCongestionCPUScheduler::update_congestion_state(std::size_t signal) {
     if (per_channel_threshold_ == 0) {
         congested_ = true;
-    } else if (!congested_ && q_len >= enter_threshold()) {
+    } else if (!congested_ && signal >= enter_threshold()) {
         congested_ = true;
-    } else if (congested_ && q_len < exit_threshold()) {
+    } else if (congested_ && signal < exit_threshold()) {
         congested_ = false;
     }
 }
@@ -697,7 +705,22 @@ void HybridCongestionCPUScheduler::on_network_state_update(
     const NetworkBacklogView& view) {
     num_channels_ = (view.num_channels > 0) ? view.num_channels : 1u;
     queued_net_count_ = view.queued_messages.size();
-    update_congestion_state(queued_net_count_);
+    if (metric_ == HybridMetric::BacklogTimeUs) {
+        std::uint64_t total_ser = 0;
+        for (const QueuedMessageInfo& qm : view.queued_messages) {
+            if (qm.ser_time_us > 0) {
+                total_ser += static_cast<std::uint64_t>(qm.ser_time_us);
+            }
+        }
+        const std::uint64_t res = (view.channel_residual_us > 0)
+                                      ? static_cast<std::uint64_t>(view.channel_residual_us)
+                                      : 0ULL;
+        const std::uint64_t drain_us =
+            res + total_ser / static_cast<std::uint64_t>(num_channels_);
+        update_congestion_state(static_cast<std::size_t>(drain_us));
+    } else {
+        update_congestion_state(queued_net_count_);
+    }
 }
 
 const DAGUrgencyTable& HybridCongestionCPUScheduler::table_for(JobId job_id) const {
@@ -797,12 +820,17 @@ bool HybridCongestionNetworkScheduler::EdfGreater::operator()(const EdfEntry& a,
 
 HybridCongestionNetworkScheduler::HybridCongestionNetworkScheduler(
     std::size_t per_channel_threshold,
-    BranchAdaptiveSharedState* shared)
+    BranchAdaptiveSharedState* shared,
+    HybridMetric metric)
     : per_channel_threshold_(per_channel_threshold),
+      metric_(metric),
       congested_(per_channel_threshold == 0),
       state_(shared ? shared : &owned_state_) {}
 
 std::size_t HybridCongestionNetworkScheduler::enter_threshold() const {
+    if (metric_ == HybridMetric::BacklogTimeUs) {
+        return per_channel_threshold_;
+    }
     return per_channel_threshold_ *
            static_cast<std::size_t>(num_channels_ > 0 ? num_channels_ : 1u);
 }
@@ -815,12 +843,23 @@ std::size_t HybridCongestionNetworkScheduler::exit_threshold() const {
     return half > 0 ? half : 1;
 }
 
-void HybridCongestionNetworkScheduler::update_congestion_state(std::size_t q_len) {
+std::size_t HybridCongestionNetworkScheduler::current_signal() const {
+    if (metric_ == HybridMetric::BacklogTimeUs) {
+        const std::uint64_t ch =
+            static_cast<std::uint64_t>(num_channels_ > 0 ? num_channels_ : 1u);
+        const std::uint64_t qser =
+            (queued_ser_us_ > 0) ? static_cast<std::uint64_t>(queued_ser_us_) : 0ULL;
+        return static_cast<std::size_t>(qser / ch);
+    }
+    return active_.size();
+}
+
+void HybridCongestionNetworkScheduler::update_congestion_state(std::size_t signal) {
     if (per_channel_threshold_ == 0) {
         congested_ = true;
-    } else if (!congested_ && q_len >= enter_threshold()) {
+    } else if (!congested_ && signal >= enter_threshold()) {
         congested_ = true;
-    } else if (congested_ && q_len < exit_threshold()) {
+    } else if (congested_ && signal < exit_threshold()) {
         congested_ = false;
     }
 }
@@ -832,6 +871,8 @@ void HybridCongestionNetworkScheduler::reset() {
         state_->reset();
     }
     num_channels_ = 1;
+    bandwidth_bps_ = 0;
+    queued_ser_us_ = 0;
     congested_ = (per_channel_threshold_ == 0);
     lms_heap_ = {};
     edf_heap_ = {};
@@ -841,11 +882,14 @@ void HybridCongestionNetworkScheduler::reset() {
 
 void HybridCongestionNetworkScheduler::on_network_config(std::uint32_t num_channels) {
     num_channels_ = (num_channels > 0) ? num_channels : 1u;
-    update_congestion_state(active_.size());
+    update_congestion_state(current_signal());
 }
 
 void HybridCongestionNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
                                                          CommMode cm) {
+    if (bw > 0) {
+        bandwidth_bps_ = bw;
+    }
     state_->register_job(dag, bw, cm);
 }
 
@@ -903,9 +947,12 @@ void HybridCongestionNetworkScheduler::on_message_ready(const ReadyMessageRef& m
     const auto vit = local_versions_.find(msg.job_id);
     const std::uint64_t cur_ver = (vit == local_versions_.end()) ? 0 : vit->second;
     active_[msg_key(msg)] = msg;
+    if (msg.size_bits > 0 && bandwidth_bps_ > 0) {
+        queued_ser_us_ += compute_serialization_time_us(msg.size_bits, bandwidth_bps_);
+    }
     lms_heap_.push(LmsEntry{lms, cur_ver, msg});
     edf_heap_.push(EdfEntry{msg});
-    update_congestion_state(active_.size());
+    update_congestion_state(current_signal());
 }
 
 bool HybridCongestionNetworkScheduler::has_ready_messages() const {
@@ -921,7 +968,7 @@ std::optional<ReadyMessageRef> HybridCongestionNetworkScheduler::select_next_mes
     if (active_.empty()) {
         return std::nullopt;
     }
-    update_congestion_state(active_.size());
+    update_congestion_state(current_signal());
     ReadyMessageRef chosen;
     if (congested_) {
         discard_stale_edf_top();
@@ -938,8 +985,12 @@ std::optional<ReadyMessageRef> HybridCongestionNetworkScheduler::select_next_mes
         chosen = lms_heap_.top().msg;
         lms_heap_.pop();
     }
+    if (chosen.size_bits > 0 && bandwidth_bps_ > 0) {
+        const TimeUs ser = compute_serialization_time_us(chosen.size_bits, bandwidth_bps_);
+        queued_ser_us_ = std::max<TimeUs>(0, queued_ser_us_ - ser);
+    }
     active_.erase(msg_key(chosen));
-    update_congestion_state(active_.size());
+    update_congestion_state(current_signal());
     return chosen;
 }
 

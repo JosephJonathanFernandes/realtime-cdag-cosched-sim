@@ -312,10 +312,7 @@ GeneratedJob generate_random_cdag(JobId job_id, TimeUs release_us,
     const TimeUs t_n_join = std::max<TimeUs>(10, exec_dist(rng) / 2);
 
     std::vector<TimeUs> arm_execs(cfg.num_branches);
-    for (std::uint32_t b = 0; b < cfg.num_branches; ++b) {
-        arm_execs[b] = (b == 0) ? heavy_base : light_base;
-    }
-
+    std::vector<TimeUs> arm_ser_in(cfg.num_branches);
     const TimeUs prop = (cfg.target_ccr > 0.0) ? cfg.prop_latency_us : 0;
     const TimeUs scale_msg = [&](TimeUs work_us) -> TimeUs {
         return static_cast<TimeUs>(
@@ -325,6 +322,30 @@ GeneratedJob generate_random_cdag(JobId job_id, TimeUs release_us,
     const TimeUs wc_msg_heavy = std::max<TimeUs>(0, scale_msg);
     const TimeUs wc_msg_light = static_cast<TimeUs>(
         std::llround(static_cast<double>(wc_msg_heavy) / cfg.branch_asymmetry));
+
+    for (std::uint32_t b = 0; b < cfg.num_branches; ++b) {
+        if (b == 0) {
+            arm_execs[b] = heavy_base;
+            arm_ser_in[b] = wc_msg_heavy;
+        } else if (cfg.num_branches == 2) {
+            arm_execs[b] = light_base;
+            arm_ser_in[b] = wc_msg_light;
+        } else {
+            const double frac =
+                static_cast<double>(cfg.num_branches - 1 - b) /
+                static_cast<double>(cfg.num_branches - 2);
+            arm_execs[b] = std::max<TimeUs>(
+                light_base,
+                static_cast<TimeUs>(std::llround(
+                    static_cast<double>(light_base) +
+                    0.55 * frac * static_cast<double>(heavy_base - light_base))));
+            arm_ser_in[b] = std::max<TimeUs>(
+                wc_msg_light,
+                static_cast<TimeUs>(std::llround(
+                    static_cast<double>(wc_msg_light) +
+                    0.55 * frac * static_cast<double>(wc_msg_heavy - wc_msg_light))));
+        }
+    }
 
     auto populate = [&](DAG& dag) {
         // Core IDs: 1=entry, 2=outer branch C1, 3=parallel compute X, 4=outer merge J.
@@ -374,7 +395,7 @@ GeneratedJob generate_random_cdag(JobId job_id, TimeUs release_us,
                              wc_msg_heavy / 3 > 0 ? prop : 0, g_arm, 2);
             } else {
                 const TaskId aid = next_id++;
-                const TimeUs ser_in = (b == 0) ? wc_msg_heavy : wc_msg_light;
+                const TimeUs ser_in = arm_ser_in[b];
                 dag.add_task(aid, arm_execs[b], g_arm);
                 dag.add_edge(3, aid, bits_for_ser_us(ser_in, cfg.bandwidth_bps),
                              ser_in > 0 ? prop : 0, g_arm);
