@@ -214,6 +214,9 @@ public:
     bool is_higher_priority(const ReadyTaskRef& candidate,
                             const ReadyTaskRef& running) const override;
 
+protected:
+    const DAGUrgencyTable& table_for(JobId job_id) const;
+
 private:
     struct HeapEntry {
         TimeUs lst = 0;
@@ -223,7 +226,6 @@ private:
     struct HeapGreater {
         bool operator()(const HeapEntry& a, const HeapEntry& b) const;
     };
-    const DAGUrgencyTable& table_for(JobId job_id) const;
     void discard_stale_top();
 
     double alpha_ = 0.0;
@@ -411,6 +413,23 @@ private:
     std::priority_queue<EdfEntry, std::vector<EdfEntry>, EdfGreater> edf_heap_;
     std::map<JobId, std::uint64_t> local_versions_;
     std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef> active_;
+};
+
+// P4-Hetero: Slack-Preserving Heterogeneous Co-Scheduler.
+// Uses branch-adaptive LST^dyn(v) priority and preserves fast BIG cores for
+// tight-slack tasks by placing slack-rich tasks on the slowest idle core that
+// still satisfies now_us + ceil(C_v * 100 / speed_pct) <= LCT^dyn(v).
+class HeteroAwareCPUScheduler : public BranchAdaptiveCPUScheduler {
+public:
+    explicit HeteroAwareCPUScheduler(double alpha = 0.0,
+                                     BranchAdaptiveSharedState* shared = nullptr)
+        : BranchAdaptiveCPUScheduler(alpha, shared) {}
+
+    std::optional<CoreId> select_core(
+        const ReadyTaskRef& task,
+        const std::vector<CoreId>& idle_cores,
+        const std::vector<std::uint32_t>& core_speeds_pct,
+        TimeUs now_us) const override;
 };
 
 }  // namespace sim

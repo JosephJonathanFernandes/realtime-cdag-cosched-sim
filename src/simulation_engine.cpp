@@ -699,21 +699,31 @@ SimulationResult SimulationEngine::run() {
                 }
                 core_id = *task.pinned_core;
             } else {
-                std::optional<CoreId> maybe_core;
+                std::vector<CoreId> idle_cores;
+                idle_cores.reserve(num_cores_);
+                std::optional<CoreId> fastest_core;
                 for (CoreId c = 0; c < num_cores_; ++c) {
                     if (!cpu.is_core_idle(c)) {
                         continue;
                     }
-                    if (!maybe_core.has_value() ||
-                        core_speeds_pct_[c] > core_speeds_pct_[*maybe_core]) {
-                        maybe_core = c;
+                    idle_cores.push_back(c);
+                    if (!fastest_core.has_value() ||
+                        core_speeds_pct_[c] > core_speeds_pct_[*fastest_core]) {
+                        fastest_core = c;
                     }
                 }
-                if (!maybe_core.has_value()) {
+                if (idle_cores.empty()) {
                     deferred_pinned.push_back(ref);
                     break;
                 }
-                core_id = *maybe_core;
+                const auto chosen_core =
+                    scheduler_.select_core(ref, idle_cores, core_speeds_pct_, now_us);
+                if (chosen_core.has_value() && *chosen_core < num_cores_ &&
+                    cpu.is_core_idle(*chosen_core)) {
+                    core_id = *chosen_core;
+                } else {
+                    core_id = *fastest_core;
+                }
             }
             const auto key = std::make_pair(ref.job_id, ref.task_id);
             const TimeUs exec_time = scale_exec_for_core(remaining_exec_us.at(key), core_id);
@@ -933,10 +943,13 @@ SimulationResult SimulationEngine::run() {
     SimulationMetrics metrics;
     metrics.total_jobs = result.job_records.size();
     long double tardiness_sum = 0.0L;
+    std::vector<TimeUs> completed_tardiness;
+    completed_tardiness.reserve(metrics.total_jobs);
     for (const auto& kv : result.job_records) {
         const JobRecord& jrec = kv.second;
         if (jrec.completed) {
             ++metrics.completed_jobs;
+            completed_tardiness.push_back(jrec.tardiness_us);
             tardiness_sum += static_cast<long double>(jrec.tardiness_us);
             if (jrec.tardiness_us > metrics.max_observed_tardiness_us) {
                 metrics.max_observed_tardiness_us = jrec.tardiness_us;
@@ -945,6 +958,14 @@ SimulationResult SimulationEngine::run() {
                 ++metrics.deadline_misses;
             }
         }
+    }
+    if (!completed_tardiness.empty()) {
+        std::sort(completed_tardiness.begin(), completed_tardiness.end());
+        const std::size_t n = completed_tardiness.size();
+        const std::size_t idx95 = std::min(n - 1, (95 * n + 99) / 100 - 1);
+        const std::size_t idx99 = std::min(n - 1, (99 * n + 99) / 100 - 1);
+        metrics.p95_tardiness_us = completed_tardiness[idx95];
+        metrics.p99_tardiness_us = completed_tardiness[idx99];
     }
     if (metrics.total_jobs > 0) {
         metrics.deadline_miss_ratio =

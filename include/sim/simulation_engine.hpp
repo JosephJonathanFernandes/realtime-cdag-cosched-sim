@@ -111,6 +111,8 @@ struct SimulationMetrics {
     double deadline_miss_ratio = 0.0;
     double mean_tardiness_us = 0.0;
     TimeUs max_observed_tardiness_us = 0;
+    TimeUs p95_tardiness_us = 0;
+    TimeUs p99_tardiness_us = 0;
     std::size_t cpu_schedule_decisions = 0;
     std::size_t net_schedule_decisions = 0;
     std::size_t branch_recomputes = 0;

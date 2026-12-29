@@ -57,6 +57,16 @@ public:
                                     const ReadyTaskRef& /*running*/) const {
         return false;
     }
+    // Optional heterogeneous core selection hook. `idle_cores` is non-empty and
+    // sorted ascending. Return std::nullopt to let SimulationEngine pick the
+    // fastest idle core.
+    virtual std::optional<CoreId> select_core(
+        const ReadyTaskRef& /*task*/,
+        const std::vector<CoreId>& /*idle_cores*/,
+        const std::vector<std::uint32_t>& /*core_speeds_pct*/,
+        TimeUs /*now_us*/) const {
+        return std::nullopt;
+    }
 };
 
 class FIFOScheduler : public ICPUScheduler {
