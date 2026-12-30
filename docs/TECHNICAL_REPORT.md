@@ -69,7 +69,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m10_tests` | Graduated multi-way c-DAG arms, `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, bound tightness | 6 | **Passed** |
 | `m11_tests` | `P4-Hetero` `select_core` hook, big-core preservation, `p95`/`p99` tardiness percentiles, `release_jitter_max` | 4 | **Passed** |
 | `m12_tests` | Cubic CMOS energy model, work-conserving `P4-Hetero` empty-queue guard, monotonic bandwidth scaling | 3 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **101** | **101/101 Passed** |
+| `m13_tests` | `P5-Energy` slack-reclaiming energy savings & tight-task big-core fallback | 2 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **103** | **103/103 Passed** |
 
 ---
 
@@ -200,3 +201,17 @@ Verified with **101/101 CTest tests** (16.26 sec, -Wall -Wextra -Wpedantic -Werr
    - Under P(s) = (s/100)^3 + 0.05 idle and P_net = 0.5 per channel-us, BigLITTLE {150,150,50,50} consumes ~1.68x more total energy than Homogeneous (~30.2k vs. ~17.9k units at CCR = 0.40) because most tasks run on 150% cores.
 3. **Network Bandwidth Scaling (P_Bandwidth, [fig19_bandwidth_scaling.png](../results/fig19_bandwidth_scaling.png)):**
    - Scaling B from  .5 to 4.0 Mbps on a fixed workload drops DMR from 99–100% ( .5 Mbps) to 2.13% (P1-Core, P3-TimeHybrid), 2.33% (B5), 2.60% (B2), 11.53% (B1), and 37.80% (B3) at 4.0 Mbps, reproducing the exact saturated-to-unsaturated policy crossover.
+
+---
+
+## 12. Milestone 13 Extensions (`P5-Energy`, `Q_ScaleUp` 30..240 Jobs, & Python Unit Tests)
+
+Verified with **103/103 CTest tests** (19.89 sec, -Wall -Wextra -Wpedantic -Werror), **5/5** Python unittest tests (	ests/test_analysis.py), and **18,600** paired-seed runs (62 configs × 25 seeds × 12 policies; 20 figures).
+
+1. **`P5-Energy` Slack-Reclaiming Energy-Aware Co-Scheduler (N_Heterogeneous, [fig18_energy_pareto.png](../results/fig18_energy_pareto.png)):**
+   - Always places tasks on the slowest idle core meeting LCT^dyn(v), trading slack for cubic energy savings:
+     - At CCR = 0.40, BigLITTLE: reduces total energy by **8.5%** (27,622 vs. 30,186 units for P1-Core), at +3.20 pp DMR (48.40% vs. 45.20%, p = 0.00535).
+     - At CCR = 1.50, BigLITTLE: reduces total energy by **16.2%** (39,470 vs. 47,115 units) with negligible DMR difference (99.93% vs. 99.73%, +0.20 pp, p = 0.180).
+2. **Multi-DAG Scale-Up (Q_ScaleUp, [fig20_scaleup.png](../results/fig20_scaleup.png)):**
+   - Scaling from 30 to 240 jobs strengthens P1-Core's paired advantage over B5_StaticCAE: -1.07 pp (30 jobs, p = 0.156) → -0.87 pp (60 jobs, p = 0.035) → **-1.43 pp (120 jobs, 17W/6T/2L, p = 0.00033)** → **-1.55 pp (240 jobs, 20W/4T/1L, p = 0.00011)**.
+   - P1-Core wall-clock runtime scales smoothly from 3.59 ms (30 jobs) to 34.70 ms (240 jobs).

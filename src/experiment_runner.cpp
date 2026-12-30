@@ -152,6 +152,10 @@ PolicyBundle make_policy(const std::string& name, std::size_t hybrid_threshold =
         b.shared = std::make_unique<BranchAdaptiveSharedState>();
         b.cpu = std::make_unique<HeteroAwareCPUScheduler>(0.0, b.shared.get());
         b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
+    } else if (name == "P5_Energy") {
+        b.shared = std::make_unique<BranchAdaptiveSharedState>();
+        b.cpu = std::make_unique<EnergyAwareCPUScheduler>(0.0, b.shared.get());
+        b.net = std::make_unique<BranchAdaptiveNetworkScheduler>(b.shared.get());
     } else {
         throw std::invalid_argument("Unknown policy: " + name);
     }
@@ -310,7 +314,8 @@ int main(int argc, char* argv[]) {
         "P1_Backlog_a10",
         "P2_Hybrid",
         "P3_TimeHybrid",
-        "P4_Hetero"
+        "P4_Hetero",
+        "P5_Energy"
     };
 
     std::vector<SweepPoint> points;
@@ -446,6 +451,14 @@ int main(int argc, char* argv[]) {
         c.deadline_slack_factor = 1.25;
         points.push_back({"P_Bandwidth", c, CommMode::AlwaysNetwork, ExecMode::NonPreemptive,
                           1, false, 0, 1.0, false, 3, 4, {}, "Homogeneous", bw});
+    }
+    // Sweep Q: Multi-DAG Scale-Up (30..240 jobs, O(log N) heap scaling)
+    for (std::size_t nj : {std::size_t{30}, std::size_t{60}, std::size_t{120}, std::size_t{240}}) {
+        WorkloadConfig c = base_cfg();
+        c.num_jobs = nj;
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"Q_ScaleUp", c});
     }
 
     std::ofstream out(out_csv);

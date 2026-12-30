@@ -20,6 +20,7 @@ Discrete-event C++17 simulator for investigating real-time co-scheduling and bra
 - [x] **Milestone 10:** `P3-TimeHybrid` backlog-time hysteresis, heterogeneous core speeds, graduated multi-way random c-DAGs, bound-tightness export, **16 figures**, **12,500** runs, **94 GoogleTests**.
 - [x] **Milestone 11:** `select_core` heterogeneous dispatch hook (`P4-Hetero`), `p95`/`p99` tardiness percentiles, configurable `release_jitter_max` (`O_ReleaseJitter`), **17 figures**, **14,850** runs, **98 GoogleTests**.
 - [x] **Milestone 12:** Cubic CMOS energy model, work-conserving `P4-Hetero`, `P_Bandwidth` scaling sweep, **19 figures**, **15,950** runs, **101 GoogleTests**.
+- [x] **Milestone 13:** `P5-Energy` slack-reclaiming co-scheduler, `Q_ScaleUp` (30..240 jobs), Python `unittest` suite + CI, **20 figures**, **18,600** runs, **103 GoogleTests** + **5 Python tests**.
 
 ## Build & Test (Windows 11 + MSYS2 UCRT64)
 
@@ -43,6 +44,7 @@ python analysis\analyze_results.py
 - [Technical Report (Phase 10 + M9 Synthesis)](docs/TECHNICAL_REPORT.md)
 - [Specification Notes (M1â€“M9 Decisions)](docs/SPEC_NOTES.md)
 - [Empirical Experiment Summary (Sweeps Aâ€“M, Wilcoxon p-values)](results/summary_report.md)
+
 
 
 

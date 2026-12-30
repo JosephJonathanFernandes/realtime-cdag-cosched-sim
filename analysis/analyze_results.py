@@ -27,6 +27,7 @@ POLICY_ORDER = [
     "P2_Hybrid",
     "P3_TimeHybrid",
     "P4_Hetero",
+    "P5_Energy",
 ]
 
 POLICY_LABELS = {
@@ -41,6 +42,7 @@ POLICY_LABELS = {
     "P2_Hybrid": "P2-Hybrid",
     "P3_TimeHybrid": "P3-TimeHybrid",
     "P4_Hetero": "P4-Hetero",
+    "P5_Energy": "P5-Energy",
 }
 
 COLORS = {
@@ -55,6 +57,7 @@ COLORS = {
     "P2_Hybrid": "#17becf",
     "P3_TimeHybrid": "#e377c2",
     "P4_Hetero": "#393b79",
+    "P5_Energy": "#1b9e77",
 }
 
 
@@ -242,6 +245,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         "L_RandomCDAG": "rand_branches",
         "O_ReleaseJitter": "release_jitter_max",
         "P_Bandwidth": "bandwidth_bps",
+        "Q_ScaleUp": "total_jobs",
     }
 
     for sweep, x_col in sweep_x.items():
@@ -316,7 +320,8 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     continue
                 ngroups.append((f"CCR={ccr},{prof}", sx))
                 for pol in ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
-                            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid", "P4_Hetero"]:
+                            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid",
+                            "P4_Hetero", "P5_Energy"]:
                     sp = sx[sx["policy"] == pol]
                     if sp.empty:
                         continue
@@ -328,6 +333,7 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     )
         append_paired_block(ngroups, "P1_Core_a0", "B5_StaticCAE", "P1-Core - B5_StaticCAE")
         append_paired_block(ngroups, "P4_Hetero", "P1_Core_a0", "P4-Hetero - P1-Core")
+        append_paired_block(ngroups, "P5_Energy", "P1_Core_a0", "P5-Energy - P1-Core")
         append_paired_block(ngroups, "P3_TimeHybrid", "P2_Hybrid", "P3-TimeHybrid - P2-Hybrid")
         lines.append("")
 
@@ -429,7 +435,7 @@ def plot_heterogeneous(df: pd.DataFrame, out_path: Path) -> None:
         return
     ccrs = sorted(sub["target_ccr"].unique())
     pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
-            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid", "P4_Hetero"]
+            "P1_Core_a0", "P2_Hybrid", "P3_TimeHybrid", "P4_Hetero", "P5_Energy"]
     fig, axes = plt.subplots(1, len(ccrs), figsize=(11.0, 4.6), sharey=False)
     if len(ccrs) == 1:
         axes = [axes]
@@ -491,7 +497,7 @@ def plot_energy_pareto(df: pd.DataFrame, out_path: Path) -> None:
     if sub.empty:
         return
     pols = ["B1_GEDF_FIFO", "B2_GEDF_EDFNet", "B5_StaticCAE",
-            "P1_Core_a0", "P2_Hybrid", "P4_Hetero"]
+            "P1_Core_a0", "P2_Hybrid", "P4_Hetero", "P5_Energy"]
     fig, ax = plt.subplots(figsize=(8.4, 4.8))
     for prof, marker in [("Homogeneous", "o"), ("BigLITTLE", "^")]:
         for pol in pols:
@@ -510,6 +516,37 @@ def plot_energy_pareto(df: pd.DataFrame, out_path: Path) -> None:
     ax.set_title("Energy vs. Deadline Miss Ratio (Homogeneous vs. big.LITTLE, CCR=0.40)")
     ax.grid(True, alpha=0.3)
     ax.legend(fontsize=6.8, ncol=2, loc="best")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_scaleup(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "Q_ScaleUp"]
+    if sub.empty:
+        return
+    pols = ["B2_GEDF_EDFNet", "B5_StaticCAE", "P1_Core_a0", "P2_Hybrid"]
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.4))
+    for pol in pols:
+        p = sub[sub["policy"] == pol]
+        if p.empty:
+            continue
+        gd = p.groupby("total_jobs")["dmr"].agg(["mean", ci95]).reset_index()
+        gw = p.groupby("total_jobs")["wall_time_us"].agg(["mean", ci95]).reset_index()
+        axes[0].errorbar(gd["total_jobs"], gd["mean"] * 100.0, yerr=gd["ci95"] * 100.0,
+                         label=POLICY_LABELS[pol], color=COLORS[pol], marker="o", capsize=3)
+        axes[1].errorbar(gw["total_jobs"], gw["mean"] / 1000.0, yerr=gw["ci95"] / 1000.0,
+                         label=POLICY_LABELS[pol], color=COLORS[pol], marker="o", capsize=3)
+    axes[0].set_xlabel("Jobs per Run")
+    axes[0].set_ylabel("Deadline Miss Ratio (%)")
+    axes[0].set_title("DMR vs. Workload Scale (30..240 Jobs)")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend(fontsize=8)
+    axes[1].set_xlabel("Jobs per Run")
+    axes[1].set_ylabel("Simulator Wall-Clock Time (ms)")
+    axes[1].set_title("O(log N) Heap Wall-Clock Scaling (30..240 Jobs)")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -566,8 +603,9 @@ def main() -> None:
     plot_sweep(df, "P_Bandwidth", "bandwidth_bps", "Network Bandwidth (bps)",
                "DMR vs. Network Bandwidth Scaling (Fixed 1 Mbps Workload)",
                res_dir / "fig19_bandwidth_scaling.png")
+    plot_scaleup(df, res_dir / "fig20_scaleup.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 19 figures and results/summary_report.md.")
+    print("Generated 20 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

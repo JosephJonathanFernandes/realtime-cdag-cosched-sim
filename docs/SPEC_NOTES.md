@@ -142,3 +142,8 @@ Explicitly deferred to later milestones:
 
 - **Energy Accounting:** Post-run normalized `cpu_energy_units` (`(s/100)^3` active + `0.05` idle leakage per core-us), `net_energy_units` (`0.5` per channel serialization us), and `total_energy_units` in `SimulationMetrics`.
 - **Work-Conserving `P4-Hetero`:** `HeteroAwareCPUScheduler::select_core` returns `std::nullopt` when `!has_ready_tasks()` so fast BIG cores are never left idle.
+
+## 14. Milestone 13 Extensions
+
+- **`P5-Energy` (`EnergyAwareCPUScheduler`):** Always selects the slowest idle core satisfying `now_us + scaled_exec(C_v, s) <= LCT^dyn(v)` (even when `!has_ready_tasks()`), exposing the Energy-DMR Pareto frontier.
+- **Python Unit Tests:** `tests/test_analysis.py` (`unittest`) verifies `ci95`, `wilcoxon_signed_rank_p`, and policy metadata consistency in CI.
