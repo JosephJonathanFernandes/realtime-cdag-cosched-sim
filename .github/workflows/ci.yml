@@ -40,3 +40,8 @@ jobs:
 
       - name: Run full CTest suite
         run: ctest --test-dir build --output-on-failure
+
+      - name: Run Python analysis unit tests
+        run: |
+          python3 -m pip install --quiet numpy pandas matplotlib networkx
+          python3 -m unittest discover -s tests -p "test_*.py" -v
