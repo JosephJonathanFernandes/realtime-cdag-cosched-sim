@@ -1049,4 +1049,57 @@ std::optional<CoreId> HeteroAwareCPUScheduler::select_core(
     return std::nullopt;  // Tight/late task: fall back to fastest idle BIG core.
 }
 
+// ============================================================================
+// P5-Energy: Slack-Reclaiming Energy-Aware Co-Scheduler
+// ============================================================================
+
+std::optional<CoreId> EnergyAwareCPUScheduler::select_core(
+    const ReadyTaskRef& task,
+    const std::vector<CoreId>& idle_cores,
+    const std::vector<std::uint32_t>& core_speeds_pct,
+    TimeUs now_us) const {
+    if (idle_cores.size() <= 1) {
+        return std::nullopt;
+    }
+    std::uint32_t min_s = core_speeds_pct[idle_cores.front()];
+    std::uint32_t max_s = min_s;
+    for (CoreId c : idle_cores) {
+        min_s = std::min(min_s, core_speeds_pct[c]);
+        max_s = std::max(max_s, core_speeds_pct[c]);
+    }
+    if (min_s == max_s) {
+        return std::nullopt;
+    }
+
+    const TaskUrgency& tu = table_for(task.job_id).tasks.at(task.task_id);
+    const TimeUs c_v = std::max<TimeUs>(1, tu.w_rem_us - tu.w_after_us);
+
+    auto scaled_dur = [&](std::uint32_t sp) -> TimeUs {
+        if (sp == 100u) {
+            return c_v;
+        }
+        const std::uint64_t b = static_cast<std::uint64_t>(c_v);
+        const std::uint64_t s = static_cast<std::uint64_t>(sp);
+        const std::uint64_t q = b / s;
+        const std::uint64_t r = b % s;
+        const std::uint64_t res = q * 100ULL + (r == 0ULL ? 0ULL : ((r * 100ULL - 1ULL) / s + 1ULL));
+        return static_cast<TimeUs>(res > 0ULL ? res : 1ULL);
+    };
+
+    std::optional<CoreId> slowest_feasible;
+    for (CoreId c : idle_cores) {
+        const TimeUs dur = scaled_dur(core_speeds_pct[c]);
+        if (now_us <= tu.lct_us && dur <= (tu.lct_us - now_us)) {
+            if (!slowest_feasible.has_value() ||
+                core_speeds_pct[c] < core_speeds_pct[*slowest_feasible]) {
+                slowest_feasible = c;
+            }
+        }
+    }
+    if (slowest_feasible.has_value()) {
+        return slowest_feasible;
+    }
+    return std::nullopt;
+}
+
 }  // namespace sim

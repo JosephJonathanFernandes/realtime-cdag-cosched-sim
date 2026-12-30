@@ -432,4 +432,21 @@ public:
         TimeUs now_us) const override;
 };
 
+// P5-Energy: Slack-Reclaiming Energy-Aware Co-Scheduler.
+// Uses branch-adaptive LST^dyn(v) priority and always places tasks on the
+// slowest idle core satisfying now_us + ceil(C_v * 100 / speed_pct) <= LCT^dyn(v),
+// trading slack for cubic CMOS energy savings even when no other task is queued.
+class EnergyAwareCPUScheduler : public BranchAdaptiveCPUScheduler {
+public:
+    explicit EnergyAwareCPUScheduler(double alpha = 0.0,
+                                     BranchAdaptiveSharedState* shared = nullptr)
+        : BranchAdaptiveCPUScheduler(alpha, shared) {}
+
+    std::optional<CoreId> select_core(
+        const ReadyTaskRef& task,
+        const std::vector<CoreId>& idle_cores,
+        const std::vector<std::uint32_t>& core_speeds_pct,
+        TimeUs now_us) const override;
+};
+
 }  // namespace sim
