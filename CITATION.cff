@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this simulator or its empirical results, please cite it as below."
+title: "realtime-cdag-cosched-sim: Discrete-Event Co-Scheduling Simulator for Conditional Real-Time DAGs"
+authors:
+  - family-names: "Fernandes"
+    given-names: "Joseph Jonathan"
+repository-code: "https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim"
+license: "MIT"
+keywords:
+  - real-time systems
+  - conditional DAG
+  - co-scheduling
+  - discrete-event simulation
+  - multiprocessor scheduling
+  - network contention
