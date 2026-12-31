@@ -147,3 +147,7 @@ Explicitly deferred to later milestones:
 
 - **`P5-Energy` (`EnergyAwareCPUScheduler`):** Always selects the slowest idle core satisfying `now_us + scaled_exec(C_v, s) <= LCT^dyn(v)` (even when `!has_ready_tasks()`), exposing the Energy-DMR Pareto frontier.
 - **Python Unit Tests:** `tests/test_analysis.py` (`unittest`) verifies `ci95`, `wilcoxon_signed_rank_p`, and policy metadata consistency in CI.
+
+## 15. Milestone 14 Extensions
+
+- **`AdmissionController` (`filter_workload_admission`):** Standalone pre-dispatch filter checking `isolated_lower_bound_us <= D_k` and sliding-window CPU/network utilization caps over `window_us`, preventing domino-effect deadline misses under overload.

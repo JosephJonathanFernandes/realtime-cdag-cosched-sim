@@ -337,6 +337,27 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
         append_paired_block(ngroups, "P3_TimeHybrid", "P2_Hybrid", "P3-TimeHybrid - P2-Hybrid")
         lines.append("")
 
+    rsub = df[df["sweep"] == "R_OverloadAdmission"]
+    if not rsub.empty:
+        lines.append("## R_OverloadAdmission (varying `target_u`, `admission_enabled`)")
+        lines.append("")
+        lines.append("| target_u | Adm | Policy | Admitted DMR (%) ±95% CI | Admit Rate (%) | Goodput (%) |")
+        lines.append("| :---: | :---: | :--- | :---: | :---: | :---: |")
+        for uval in sorted(rsub["target_u"].unique()):
+            for adm in [0, 1]:
+                sx = rsub[(rsub["target_u"] == uval) & (rsub["admission_enabled"] == adm)]
+                for pol in ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]:
+                    sp = sx[sx["policy"] == pol]
+                    if sp.empty:
+                        continue
+                    lines.append(
+                        f"| {uval} | {adm} | {POLICY_LABELS[pol]} "
+                        f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
+                        f"| {sp['admission_rate'].mean() * 100.0:.1f} "
+                        f"| {sp['goodput'].mean() * 100.0:.1f} |"
+                    )
+        lines.append("")
+
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -552,6 +573,40 @@ def plot_scaleup(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_overload_admission(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "R_OverloadAdmission"]
+    if sub.empty:
+        return
+    pols = ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.4))
+    for adm, ls, tag in [(0, "--", "NoAdm"), (1, "-", "AdmCtrl")]:
+        sa = sub[sub["admission_enabled"] == adm]
+        for pol in pols:
+            p = sa[sa["policy"] == pol]
+            if p.empty:
+                continue
+            gd = p.groupby("target_u")["dmr"].agg(["mean", ci95]).reset_index()
+            gg = p.groupby("target_u")["goodput"].agg(["mean", ci95]).reset_index()
+            lbl = f"{POLICY_LABELS[pol]} ({tag})"
+            axes[0].errorbar(gd["target_u"], gd["mean"] * 100.0, yerr=gd["ci95"] * 100.0,
+                             label=lbl, color=COLORS[pol], linestyle=ls, marker="o", capsize=3)
+            axes[1].errorbar(gg["target_u"], gg["mean"] * 100.0, yerr=gg["ci95"] * 100.0,
+                             label=lbl, color=COLORS[pol], linestyle=ls, marker="o", capsize=3)
+    axes[0].set_xlabel("Offered CPU Utilization")
+    axes[0].set_ylabel("Admitted Deadline Miss Ratio (%)")
+    axes[0].set_title("Admitted DMR vs. Overload (Admission Control)")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend(fontsize=7)
+    axes[1].set_xlabel("Offered CPU Utilization")
+    axes[1].set_ylabel("Effective Goodput (% On-Time / Offered)")
+    axes[1].set_title("Effective Goodput vs. Overload")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend(fontsize=7)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -604,8 +659,9 @@ def main() -> None:
                "DMR vs. Network Bandwidth Scaling (Fixed 1 Mbps Workload)",
                res_dir / "fig19_bandwidth_scaling.png")
     plot_scaleup(df, res_dir / "fig20_scaleup.png")
+    plot_overload_admission(df, res_dir / "fig21_overload_admission.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 20 figures and results/summary_report.md.")
+    print("Generated 21 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

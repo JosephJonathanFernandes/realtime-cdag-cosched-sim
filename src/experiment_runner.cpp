@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "sim/admission.hpp"
 #include "sim/co_schedulers.hpp"
 #include "sim/cpu_scheduler.hpp"
 #include "sim/edf_scheduler.hpp"
@@ -38,6 +39,7 @@ struct SweepPoint {
     std::vector<std::uint32_t> core_speeds;
     std::string core_profile = "Homogeneous";
     BitsPerSec sim_bandwidth_bps = 0;  // 0 = use cfg.bandwidth_bps
+    bool admission_enabled = false;
 
     SweepPoint(std::string sweep,
                WorkloadConfig c,
@@ -52,7 +54,8 @@ struct SweepPoint {
                std::size_t hthr = 4,
                std::vector<std::uint32_t> speeds = {},
                std::string profile = "Homogeneous",
-               BitsPerSec sim_bw = 0)
+               BitsPerSec sim_bw = 0,
+               bool adm = false)
         : sweep_name(std::move(sweep)),
           cfg(std::move(c)),
           comm_mode(cm),
@@ -66,7 +69,8 @@ struct SweepPoint {
           hybrid_threshold(hthr),
           core_speeds(std::move(speeds)),
           core_profile(std::move(profile)),
-          sim_bandwidth_bps(sim_bw) {}
+          sim_bandwidth_bps(sim_bw),
+          admission_enabled(adm) {}
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -460,13 +464,25 @@ int main(int argc, char* argv[]) {
         c.deadline_slack_factor = 1.45;
         points.push_back({"Q_ScaleUp", c});
     }
+    // Sweep R: Overload Admission Control (NoAdmission vs. AdmissionControl)
+    for (double u : {0.85, 1.15, 1.45}) {
+        for (bool adm : {false, true}) {
+            WorkloadConfig c = base_cfg();
+            c.target_utilization = u;
+            c.target_ccr = 0.40;
+            c.deadline_slack_factor = 1.45;
+            points.push_back({"R_OverloadAdmission", c, CommMode::AlwaysNetwork,
+                              ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                              {}, "Homogeneous", 0, adm});
+        }
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,policy,"
+    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,admission_enabled,offered_jobs,admission_rate,goodput,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,p95_tardiness_us,p99_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_energy_units,net_energy_units,total_energy_units,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
@@ -506,6 +522,18 @@ int main(int argc, char* argv[]) {
 
             const BitsPerSec eff_bw =
                 (sp.sim_bandwidth_bps > 0) ? sp.sim_bandwidth_bps : sp.cfg.bandwidth_bps;
+            const std::size_t offered_jobs = jobs.size();
+            double admission_rate = 1.0;
+            if (sp.admission_enabled) {
+                AdmissionConfig acfg;
+                acfg.max_cpu_utilization = 0.85;
+                acfg.max_net_utilization = 0.85;
+                acfg.window_us = 400;
+                const AdmissionDecision dec = filter_workload_admission(
+                    jobs, eff_bw, sp.cfg.num_cores, sp.num_channels, acfg);
+                jobs = dec.admitted_jobs;
+                admission_rate = dec.admission_rate;
+            }
             for (const std::string& pol_name : policies) {
                 PolicyBundle pb = make_policy(pol_name, sp.hybrid_threshold);
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
@@ -548,6 +576,15 @@ int main(int argc, char* argv[]) {
                         : 0.0;
                 const double cpu_util = compute_cpu_utilization(res, sp.cfg.num_cores);
 
+                const std::size_t on_time_jobs =
+                    (res.metrics.completed_jobs >= res.metrics.deadline_misses)
+                        ? (res.metrics.completed_jobs - res.metrics.deadline_misses)
+                        : 0;
+                const double goodput =
+                    (offered_jobs > 0)
+                        ? static_cast<double>(on_time_jobs) / static_cast<double>(offered_jobs)
+                        : 0.0;
+
                 out << sp.sweep_name << ","
                     << seed << ","
                     << sp.cfg.num_cores << ","
@@ -565,6 +602,10 @@ int main(int argc, char* argv[]) {
                     << sp.hybrid_threshold << ","
                     << sp.core_profile << ","
                     << sp.cfg.release_jitter_max << ","
+                    << (sp.admission_enabled ? 1 : 0) << ","
+                    << offered_jobs << ","
+                    << admission_rate << ","
+                    << goodput << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","

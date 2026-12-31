@@ -70,7 +70,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m11_tests` | `P4-Hetero` `select_core` hook, big-core preservation, `p95`/`p99` tardiness percentiles, `release_jitter_max` | 4 | **Passed** |
 | `m12_tests` | Cubic CMOS energy model, work-conserving `P4-Hetero` empty-queue guard, monotonic bandwidth scaling | 3 | **Passed** |
 | `m13_tests` | `P5-Energy` slack-reclaiming energy savings & tight-task big-core fallback | 2 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **103** | **103/103 Passed** |
+| `m14_tests` | `AdmissionController` isolated-bound rejection, overload shedding, config validation | 3 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **106** | **106/106 Passed** |
 
 ---
 
@@ -215,3 +216,16 @@ Verified with **103/103 CTest tests** (19.89 sec, -Wall -Wextra -Wpedantic -Werr
 2. **Multi-DAG Scale-Up (Q_ScaleUp, [fig20_scaleup.png](../results/fig20_scaleup.png)):**
    - Scaling from 30 to 240 jobs strengthens P1-Core's paired advantage over B5_StaticCAE: -1.07 pp (30 jobs, p = 0.156) → -0.87 pp (60 jobs, p = 0.035) → **-1.43 pp (120 jobs, 17W/6T/2L, p = 0.00033)** → **-1.55 pp (240 jobs, 20W/4T/1L, p = 0.00011)**.
    - P1-Core wall-clock runtime scales smoothly from 3.59 ms (30 jobs) to 34.70 ms (240 jobs).
+
+---
+
+## 13. Milestone 14 Extensions (Overload Admission Control & Effective Goodput)
+
+Verified with **106/106 CTest tests** (39.48 sec, -Wall -Wextra -Wpedantic -Werror), **5/5** Python unittest tests, and **20,400** paired-seed runs (68 configs × 25 seeds × 12 policies; 21 figures).
+
+1. **`AdmissionController` (include/sim/admission.hpp, src/admission.cpp, [fig21_overload_admission.png](../results/fig21_overload_admission.png)):**
+   - Filters offered jobs using compute_cdag_bounds() isolated feasibility and a sliding-window CPU/network utilization cap (max_cpu_util = 0.85, max_net_util = 0.85, window_us = 400).
+   - **Prevents overload collapse (R_OverloadAdmission):**
+     - At U = 1.15: reduces admitted DMR from 85.33%–88.93% to ** .00%** and **more than doubles** effective goodput (33.1% vs. 11.1%–14.7%).
+     - At U = 1.45: reduces admitted DMR from 88.80%–93.00% to ** .00%** and raises effective goodput **2.4x–3.9x** (27.1% vs. 7.0%–11.2%).
+     - At U = 0.85: trades goodput (41.6% vs. 57.1%–59.0%) for  .00% admitted DMR.
