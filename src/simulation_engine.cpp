@@ -76,6 +76,15 @@ void SimulationEngine::set_context_switch_us(TimeUs overhead_us) {
     context_switch_us_ = overhead_us;
 }
 
+void SimulationEngine::set_per_hop_switch_delay_us(TimeUs delay_us) {
+    if (delay_us < 0) {
+        throw std::invalid_argument(
+            "Per-hop switch delay must be non-negative (>= 0), got: " +
+            std::to_string(delay_us));
+    }
+    per_hop_switch_delay_us_ = delay_us;
+}
+
 void SimulationEngine::set_core_speeds(const std::vector<std::uint32_t>& speeds_pct) {
     if (speeds_pct.size() != static_cast<std::size_t>(num_cores_)) {
         throw std::invalid_argument(
@@ -410,9 +419,15 @@ SimulationResult SimulationEngine::run() {
             } else {
                 const TimeUs job_deadline =
                     result.job_records.at(job_id).absolute_deadline_us;
+                const TimeUs hop_extra =
+                    (e.hop_count > 1 && per_hop_switch_delay_us_ > 0)
+                        ? static_cast<TimeUs>(e.hop_count - 1) * per_hop_switch_delay_us_
+                        : 0;
+                const TimeUs eff_prop = checked_add_time(
+                    e.prop_latency_us, hop_extra, "multi-hop propagation latency");
                 net_scheduler_->on_message_ready(ReadyMessageRef{
                     job_id, e.src, e.dst, e.message_size_bits,
-                    e.prop_latency_us, job_deadline, now_us, next_msg_enqueue_seq++,
+                    eff_prop, job_deadline, now_us, next_msg_enqueue_seq++,
                     dags_.at(job_id).weight()});
             }
         }

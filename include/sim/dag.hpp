@@ -86,6 +86,8 @@ public:
     void set_task_core(TaskId id, CoreId core_id);
     // Sets an optional pre-sampled actual execution time (must satisfy 1 <= actual <= WCET).
     void set_task_actual_exec_time(TaskId id, TimeUs actual_us);
+    // Sets hop count (>= 1) on an existing edge (src -> dst).
+    void set_edge_hop_count(TaskId src, TaskId dst, std::uint32_t hop_count);
 
 private:
     JobId job_id_ = 0;

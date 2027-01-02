@@ -102,6 +102,8 @@ struct Edge {
     // std::nullopt = mandatory AND-dependency.
     // std::optional<TaskId>(c) = alternative edge belonging to OR-group bound to X_c.
     std::optional<TaskId> or_group_branch_id;
+    // Number of network hops (>= 1). Default 1 = single shared bus.
+    std::uint32_t hop_count = 1;
 };
 
 }  // namespace sim

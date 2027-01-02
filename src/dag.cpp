@@ -104,6 +104,32 @@ void DAG::set_weight(std::uint32_t w) {
     weight_ = w;
 }
 
+void DAG::set_edge_hop_count(TaskId src, TaskId dst, std::uint32_t hop_count) {
+    if (hop_count == 0) {
+        throw std::invalid_argument("DAG::set_edge_hop_count: hop_count must be >= 1.");
+    }
+    bool found = false;
+    for (Edge& e : edges_) {
+        if (e.src == src && e.dst == dst) {
+            e.hop_count = hop_count;
+            found = true;
+        }
+    }
+    if (!found) {
+        throw std::invalid_argument("DAG::set_edge_hop_count: edge not found.");
+    }
+    for (Edge& e : out_edges_.at(src)) {
+        if (e.dst == dst) {
+            e.hop_count = hop_count;
+        }
+    }
+    for (Edge& e : in_edges_.at(dst)) {
+        if (e.src == src) {
+            e.hop_count = hop_count;
+        }
+    }
+}
+
 TimeUs DAG::absolute_deadline_us() const {
     if (release_time_us_ < 0) {
         throw std::invalid_argument(

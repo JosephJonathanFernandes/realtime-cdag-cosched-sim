@@ -176,6 +176,10 @@ public:
     void set_deadline_policy(DeadlinePolicy policy) { deadline_policy_ = policy; }
     DeadlinePolicy deadline_policy() const { return deadline_policy_; }
 
+    // Configures per-hop switch traversal delay (>= 0 us) for edges with hop_count > 1.
+    void set_per_hop_switch_delay_us(TimeUs delay_us);
+    TimeUs per_hop_switch_delay_us() const { return per_hop_switch_delay_us_; }
+
     // Configures per-core relative speed percentages (100 = nominal speed).
     // Requires speeds_pct.size() == num_cores and every entry > 0.
     // Heterogeneous speeds (any entry != 100) are supported in NonPreemptive mode.
@@ -203,6 +207,7 @@ private:
     CommMode comm_mode_ = CommMode::AlwaysNetwork;
     ExecMode exec_mode_ = ExecMode::NonPreemptive;
     TimeUs context_switch_us_ = 0;
+    TimeUs per_hop_switch_delay_us_ = 0;
     DeadlinePolicy deadline_policy_ = DeadlinePolicy::ContinueOnMiss;
     std::vector<std::uint32_t> core_speeds_pct_;
     ConditionalBranchManager branch_mgr_;
