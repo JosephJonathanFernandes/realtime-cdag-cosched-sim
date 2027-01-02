@@ -12,7 +12,7 @@ $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=C:/msys64/ucrt64/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe
 # Build
 cmake --build build
-# Full CTest suite (m1_tests..m14_tests, 106 tests total)
+# Full CTest suite (m1_tests..m15_tests, 108 tests total)
 ctest --test-dir build --output-on-failure
 # Standalone strict compiler check (no CMake/GoogleTest needed)
 g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.cpp src/branch_manager.cpp src/cpu_manager.cpp src/network_manager.cpp src/urgency.cpp src/schedulability.cpp src/workload_generator.cpp src/fifo_scheduler.cpp src/fifo_network_scheduler.cpp src/edf_scheduler.cpp src/co_schedulers.cpp src/simulation_engine.cpp
@@ -36,6 +36,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 | `include/sim/urgency.hpp`, `src/urgency.cpp` | Backward-propagated `W_rem`, `W_after`, `LCT`, `LST`, `LMD`, `LMS`, `hop_level` |
 | `include/sim/schedulability.hpp`, `src/schedulability.cpp` | Isolated single-DAG analytical bounds (exact branch enumeration `<= 4096`) |
 | `include/sim/admission.hpp`, `src/admission.cpp` | Overload admission controller (isolated bound + sliding-window utilization) |
+| `include/sim/trace_export.hpp`, `src/trace_export.cpp` | Perfetto / `chrome://tracing` JSON exporter |
 | `include/sim/workload_generator.hpp`, `src/workload_generator.cpp` | Seeded c-DAG generator (CCR, load, asymmetry, topology) |
 | `src/experiment_runner.cpp` | Paired-seed sweep CLI (`exp_runner.exe`) & Gantt trace exporter |
 | `analysis/analyze_results.py` | Matplotlib/NetworkX plots & empirical `summary_report.md` |
@@ -65,6 +66,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only src/dag.
 - Adding CPU/network schedulers: `.agents/skills/add-scheduler-policy/SKILL.md`
 - Packaging review ZIPs: `.agents/skills/package-milestone-review/SKILL.md`
 - Scoped rules: `.agents/rules/` | Custom reviewer agents: `.agents/agents/reviewer/agent.md`, `.opencode/agents/reviewer.md`
+
 
 
 

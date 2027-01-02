@@ -18,6 +18,7 @@
 #include "sim/network_scheduler.hpp"
 #include "sim/schedulability.hpp"
 #include "sim/simulation_engine.hpp"
+#include "sim/trace_export.hpp"
 #include "sim/workload_generator.hpp"
 
 namespace {
@@ -40,6 +41,7 @@ struct SweepPoint {
     std::string core_profile = "Homogeneous";
     BitsPerSec sim_bandwidth_bps = 0;  // 0 = use cfg.bandwidth_bps
     bool admission_enabled = false;
+    double alpha_param = -1.0;         // >= 0.0: run S_AlphaAblation with P1_Backlog(alpha)
 
     SweepPoint(std::string sweep,
                WorkloadConfig c,
@@ -55,7 +57,8 @@ struct SweepPoint {
                std::vector<std::uint32_t> speeds = {},
                std::string profile = "Homogeneous",
                BitsPerSec sim_bw = 0,
-               bool adm = false)
+               bool adm = false,
+               double alpha_p = -1.0)
         : sweep_name(std::move(sweep)),
           cfg(std::move(c)),
           comm_mode(cm),
@@ -70,7 +73,8 @@ struct SweepPoint {
           core_speeds(std::move(speeds)),
           core_profile(std::move(profile)),
           sim_bandwidth_bps(sim_bw),
-          admission_enabled(adm) {}
+          admission_enabled(adm),
+          alpha_param(alpha_p) {}
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -213,6 +217,13 @@ void write_gantt_trace(const std::string& gantt_path) {
             out << pol_name << ",NET," << iv.channel_id << "," << iv.job_id << ","
                 << "J" << iv.job_id << ":" << iv.src_task_id << "->" << iv.dst_task_id << ","
                 << iv.start_us << "," << iv.ser_end_us << "," << iv.delivery_us << "\n";
+        }
+        if (pol_name == "P1_Core_a0") {
+            const std::filesystem::path gp(gantt_path);
+            const std::filesystem::path json_path =
+                gp.parent_path().empty() ? std::filesystem::path("schedule_trace.json")
+                                         : (gp.parent_path() / "schedule_trace.json");
+            write_chrome_trace_json(res, json_path.string(), "P1_Core");
         }
     }
 }
@@ -476,13 +487,28 @@ int main(int argc, char* argv[]) {
                               {}, "Homogeneous", 0, adm});
         }
     }
+    // Sweep S: P1-Backlog Alpha Ablation (0.0 .. 4.0)
+    for (double a : {0.0, 0.25, 0.5, 1.0, 2.0, 4.0}) {
+        WorkloadConfig c1 = base_cfg();
+        c1.target_ccr = 0.40;
+        c1.deadline_slack_factor = 1.45;
+        points.push_back({"S_AlphaAblation", c1, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                          {}, "Homogeneous", 0, false, a});
+        WorkloadConfig c2 = base_cfg();
+        c2.target_ccr = 1.50;
+        c2.deadline_slack_factor = 1.25;
+        points.push_back({"S_AlphaAblation", c2, CommMode::LocalityAware,
+                          ExecMode::NonPreemptive, 1, true, 0, 1.0, false, 3, 4,
+                          {}, "Homogeneous", 0, false, a});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,admission_enabled,offered_jobs,admission_rate,goodput,policy,"
+    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,admission_enabled,offered_jobs,admission_rate,goodput,alpha_param,policy,"
            "total_jobs,deadline_misses,dmr,mean_tardiness_us,p95_tardiness_us,p99_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_energy_units,net_energy_units,total_energy_units,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
@@ -534,8 +560,21 @@ int main(int argc, char* argv[]) {
                 jobs = dec.admitted_jobs;
                 admission_rate = dec.admission_rate;
             }
-            for (const std::string& pol_name : policies) {
-                PolicyBundle pb = make_policy(pol_name, sp.hybrid_threshold);
+            const std::vector<std::string> run_policies =
+                (sp.alpha_param >= 0.0)
+                    ? std::vector<std::string>{"P1_Backlog_alpha"}
+                    : policies;
+            for (const std::string& pol_name : run_policies) {
+                PolicyBundle pb;
+                if (pol_name == "P1_Backlog_alpha") {
+                    pb.name = pol_name;
+                    pb.shared = std::make_unique<BranchAdaptiveSharedState>();
+                    pb.cpu = std::make_unique<BranchAdaptiveCPUScheduler>(
+                        sp.alpha_param, pb.shared.get());
+                    pb.net = std::make_unique<BranchAdaptiveNetworkScheduler>(pb.shared.get());
+                } else {
+                    pb = make_policy(pol_name, sp.hybrid_threshold);
+                }
                 SimulationEngine eng(sp.cfg.num_cores, *pb.cpu,
                                      eff_bw, *pb.net, sp.num_channels);
                 eng.set_comm_mode(sp.comm_mode);
@@ -606,6 +645,7 @@ int main(int argc, char* argv[]) {
                     << offered_jobs << ","
                     << admission_rate << ","
                     << goodput << ","
+                    << sp.alpha_param << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","

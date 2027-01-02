@@ -151,3 +151,7 @@ Explicitly deferred to later milestones:
 ## 15. Milestone 14 Extensions
 
 - **`AdmissionController` (`filter_workload_admission`):** Standalone pre-dispatch filter checking `isolated_lower_bound_us <= D_k` and sliding-window CPU/network utilization caps over `window_us`, preventing domino-effect deadline misses under overload.
+
+## 16. Milestone 15 Extensions
+
+- **`write_chrome_trace_json` (`trace_export.hpp/.cpp`):** Exports CPU intervals (pid 1), network serialization intervals (pid 2), and branch-resolution instants to Perfetto-compatible JSON.

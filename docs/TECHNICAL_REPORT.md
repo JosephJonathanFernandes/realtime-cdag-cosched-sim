@@ -71,7 +71,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m12_tests` | Cubic CMOS energy model, work-conserving `P4-Hetero` empty-queue guard, monotonic bandwidth scaling | 3 | **Passed** |
 | `m13_tests` | `P5-Energy` slack-reclaiming energy savings & tight-task big-core fallback | 2 | **Passed** |
 | `m14_tests` | `AdmissionController` isolated-bound rejection, overload shedding, config validation | 3 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **106** | **106/106 Passed** |
+| `m15_tests` | Perfetto/`chrome://tracing` JSON exporter event & error-handling tests | 2 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **108** | **108/108 Passed** |
 
 ---
 
@@ -229,3 +230,16 @@ Verified with **106/106 CTest tests** (39.48 sec, -Wall -Wextra -Wpedantic -Werr
      - At U = 1.15: reduces admitted DMR from 85.33%–88.93% to ** .00%** and **more than doubles** effective goodput (33.1% vs. 11.1%–14.7%).
      - At U = 1.45: reduces admitted DMR from 88.80%–93.00% to ** .00%** and raises effective goodput **2.4x–3.9x** (27.1% vs. 7.0%–11.2%).
      - At U = 0.85: trades goodput (41.6% vs. 57.1%–59.0%) for  .00% admitted DMR.
+
+---
+
+## 14. Milestone 15 Extensions (Perfetto/`chrome://tracing` JSON Export & `S_AlphaAblation`)
+
+Verified with **108/108 CTest tests**, **5/5** Python unittest tests, and **24,000** paired-seed runs (80 configs × 25 seeds × 12 policies; 22 figures).
+
+1. **Perfetto / `chrome://tracing` JSON Exporter (include/sim/trace_export.hpp, src/trace_export.cpp):**
+   - Exports cpu_history, 
+etwork_history, and ranch_resolutions to esults/schedule_trace.json for interactive microsecond-level inspection.
+2. **`S_AlphaAblation` (lpha = 0.0 .. 4.0, [fig22_alpha_ablation.png](../results/fig22_alpha_ablation.png)):**
+   - Under AlwaysNetwork (CCR = 0.40), lpha = 0.0 (42.93%) edges lpha in [0.25, 4.0] (43.00%).
+   - Under LocalityAware (CCR = 1.50), increasing lpha monotonically **degrades** DMR from 69.40% (lpha = 0.0) to 72.27% (lpha = 4.0, +2.87 pp), empirically confirming the Phase 3.1 producer-boosting hazard and validating lpha = 0.0 (P1-Core) as the core algorithm.

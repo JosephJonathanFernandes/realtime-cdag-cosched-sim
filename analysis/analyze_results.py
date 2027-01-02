@@ -358,6 +358,22 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     )
         lines.append("")
 
+    ssub = df[df["sweep"] == "S_AlphaAblation"]
+    if not ssub.empty:
+        lines.append("## S_AlphaAblation (varying `comm_mode`, `alpha_param`)")
+        lines.append("")
+        lines.append("| comm_mode | alpha | DMR (%) ±95% CI | Mean Tard. (us) | Net Util |")
+        lines.append("| :---: | :---: | :---: | :---: | :---: |")
+        for cm in ["AlwaysNetwork", "LocalityAware"]:
+            sc = ssub[ssub["comm_mode"] == cm]
+            for a in sorted(sc["alpha_param"].unique()):
+                sa = sc[sc["alpha_param"] == a]
+                lines.append(
+                    f"| {cm} | {a} | {sa['dmr'].mean() * 100.0:.2f} ± {ci95(sa['dmr']) * 100.0:.2f} "
+                    f"| {sa['mean_tardiness_us'].mean():.1f} | {sa['net_util'].mean():.3f} |"
+                )
+        lines.append("")
+
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -607,6 +623,29 @@ def plot_overload_admission(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_alpha_ablation(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "S_AlphaAblation"]
+    if sub.empty:
+        return
+    fig, ax = plt.subplots(figsize=(8.2, 4.6))
+    for cm, col, lbl in [
+        ("AlwaysNetwork", "#1f77b4", "AlwaysNetwork (CCR=0.40)"),
+        ("LocalityAware", "#d62728", "LocalityAware (CCR=1.50)"),
+    ]:
+        sc = sub[sub["comm_mode"] == cm]
+        grp = sc.groupby("alpha_param")["dmr"].agg(["mean", ci95]).reset_index()
+        ax.errorbar(grp["alpha_param"], grp["mean"] * 100.0, yerr=grp["ci95"] * 100.0,
+                    label=lbl, color=col, marker="o", capsize=3, linewidth=2.0)
+    ax.set_xlabel("Backlog Weight (alpha)")
+    ax.set_ylabel("Deadline Miss Ratio (%)")
+    ax.set_title("P1-Backlog Alpha Ablation (0.0 .. 4.0)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -660,8 +699,9 @@ def main() -> None:
                res_dir / "fig19_bandwidth_scaling.png")
     plot_scaleup(df, res_dir / "fig20_scaleup.png")
     plot_overload_admission(df, res_dir / "fig21_overload_admission.png")
+    plot_alpha_ablation(df, res_dir / "fig22_alpha_ablation.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 21 figures and results/summary_report.md.")
+    print("Generated 22 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":
