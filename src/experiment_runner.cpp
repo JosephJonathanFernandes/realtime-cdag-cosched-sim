@@ -530,6 +530,16 @@ int main(int argc, char* argv[]) {
                               {}, "Homogeneous", 0, false, -1.0, dp});
         }
     }
+    // Sweep V: Combined AdmissionControl + AbortOnMiss under overload
+    for (double u : {0.85, 1.15, 1.45}) {
+        WorkloadConfig c = base_cfg();
+        c.target_utilization = u;
+        c.target_ccr = 0.40;
+        c.deadline_slack_factor = 1.45;
+        points.push_back({"V_CombinedOverload", c, CommMode::AlwaysNetwork,
+                          ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                          {}, "Homogeneous", 0, true, -1.0, DeadlinePolicy::AbortOnMiss});
+    }
 
     std::ofstream out(out_csv);
     if (!out) {

@@ -417,6 +417,26 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                     )
         lines.append("")
 
+    vsub = df[df["sweep"] == "V_CombinedOverload"]
+    if not vsub.empty:
+        lines.append("## V_CombinedOverload (AdmissionControl + AbortOnMiss)")
+        lines.append("")
+        lines.append("| target_u | Policy | Admitted DMR (%) ±95% CI | Admit Rate (%) | Goodput (%) |")
+        lines.append("| :---: | :--- | :---: | :---: | :---: |")
+        for uval in sorted(vsub["target_u"].unique()):
+            sx = vsub[vsub["target_u"] == uval]
+            for pol in ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]:
+                sp = sx[sx["policy"] == pol]
+                if sp.empty:
+                    continue
+                lines.append(
+                    f"| {uval} | {POLICY_LABELS[pol]} "
+                    f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
+                    f"| {sp['admission_rate'].mean() * 100.0:.1f} "
+                    f"| {sp['goodput'].mean() * 100.0:.1f} |"
+                )
+        lines.append("")
+
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -743,6 +763,60 @@ def plot_abort_policy(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_combined_overload(df: pd.DataFrame, out_path: Path) -> None:
+    u_sub = df[df["sweep"] == "U_AbortPolicy"]
+    r_sub = df[df["sweep"] == "R_OverloadAdmission"]
+    v_sub = df[df["sweep"] == "V_CombinedOverload"]
+    if u_sub.empty or r_sub.empty or v_sub.empty:
+        return
+    pol = "P2_Hybrid"
+    fig, ax = plt.subplots(figsize=(8.4, 4.6))
+    series = [
+        ("Baseline (Continue)", u_sub[(u_sub["deadline_policy"] == "ContinueOnMiss") & (u_sub["policy"] == pol)], "#7f7f7f", "--"),
+        ("AbortOnMiss Only", u_sub[(u_sub["deadline_policy"] == "AbortOnMiss") & (u_sub["policy"] == pol)], "#1f77b4", "-"),
+        ("Admission Only", r_sub[(r_sub["admission_enabled"] == 1) & (r_sub["policy"] == pol)], "#2ca02c", "-"),
+        ("Admission + AbortOnMiss", v_sub[v_sub["policy"] == pol], "#d62728", "-."),
+    ]
+    for lbl, sub, col, ls in series:
+        grp = sub.groupby("target_u")["goodput"].agg(["mean", ci95]).reset_index()
+        ax.errorbar(grp["target_u"], grp["mean"] * 100.0, yerr=grp["ci95"] * 100.0,
+                    label=lbl, color=col, linestyle=ls, marker="o", capsize=3, linewidth=2.0)
+    ax.set_xlabel("Offered CPU Utilization")
+    ax.set_ylabel("Effective Goodput (% On-Time / Offered)")
+    ax.set_title("Overload Mitigation Comparison (P2-Hybrid, CCR=0.40)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_overhead_frontier(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[(df["sweep"] == "F_ModerateCCR") & (df["target_ccr"] == 0.40)]
+    if sub.empty:
+        return
+    fig, ax = plt.subplots(figsize=(8.4, 4.8))
+    for pol in POLICY_ORDER:
+        p = sub[sub["policy"] == pol]
+        if p.empty:
+            continue
+        ax.scatter(
+            p["wall_time_us"].mean() / 1000.0,
+            p["dmr"].mean() * 100.0,
+            color=COLORS.get(pol, "#333333"),
+            s=85, edgecolors="black", linewidths=0.6,
+            label=POLICY_LABELS.get(pol, pol),
+        )
+    ax.set_xlabel("Mean Simulator Wall-Clock Time (ms)")
+    ax.set_ylabel("Deadline Miss Ratio (%)")
+    ax.set_title("Scheduler Overhead vs. DMR Frontier (Moderate CCR=0.40, slack=1.60)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.5, ncol=2, loc="best")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -799,8 +873,10 @@ def main() -> None:
     plot_alpha_ablation(df, res_dir / "fig22_alpha_ablation.png")
     plot_mixed_criticality(df, res_dir / "fig23_mixed_criticality.png")
     plot_abort_policy(df, res_dir / "fig24_abort_policy.png")
+    plot_combined_overload(df, res_dir / "fig25_combined_overload.png")
+    plot_overhead_frontier(df, res_dir / "fig26_overhead_frontier.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 24 figures and results/summary_report.md.")
+    print("Generated 26 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

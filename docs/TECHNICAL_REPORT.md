@@ -268,3 +268,10 @@ Verified with **114/114 CTest tests** (16.34 sec, -Wall -Wextra -Wpedantic -Werr
      - At U = 0.85: P2-Hybrid improves from 59.0% to **76.5% (+17.5 pp)**, B2 from 58.6% to 75.3%, and P1-Core from 57.1% to 71.3%.
      - At U = 1.15: P2-Hybrid improves from 14.7% to **25.2% (1.71x)**.
      - Under severe overload (U = 1.45), pre-dispatch AdmissionController (27.1% goodput) still outperforms reactive AbortOnMiss (12.9%) because it prevents hopeless jobs from consuming any initial CPU/network capacity.
+
+---
+
+## 17. Milestone 18 Synthesis (`V_CombinedOverload` & Overhead Frontier)
+
+- **`V_CombinedOverload` ([fig25_combined_overload.png](../results/fig25_combined_overload.png)):** Compares `Baseline`, `AbortOnMiss Only`, `Admission Only`, and `Admission + AbortOnMiss` across `U = 0.85, 1.15, 1.45` (`29,575` total runs across `91` configs).
+- **Overhead vs. DMR Frontier ([fig26_overhead_frontier.png](../results/fig26_overhead_frontier.png)):** Visualizes wall-clock overhead vs. DMR across all 13 policies at `CCR = 0.40`.
