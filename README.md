@@ -6,7 +6,7 @@
 
 A deterministic **C++17 discrete-event simulator** and **Python statistical analysis pipeline** for investigating real-time co-scheduling of computational tasks and network messages in **conditional Directed Acyclic Graphs (c-DAGs)** under shared-channel contention.
 
-> **Research Scope:** Independent undergraduate systems-research project. All reported metrics are empirical discrete-event simulation measurements across paired-seed synthetic workloads (`24,000` runs, `80` configurations × `25` seeds × `12` policies) — **not** formal worst-case schedulability proofs.
+> **Research Scope:** Independent undergraduate systems-research project. All reported metrics are empirical discrete-event simulation measurements across paired-seed synthetic workloads (`26,650` runs, `82` configurations × `25` seeds × `12` policies) — **not** formal worst-case schedulability proofs.
 
 ---
 
@@ -38,7 +38,7 @@ A deterministic **C++17 discrete-event simulator** and **Python statistical anal
 
 ---
 
-## Key Empirical Highlights (`24,000` Paired-Seed Runs)
+## Key Empirical Highlights (`26,650` Paired-Seed Runs)
 
 - **Branch Adaptation (`P1-Core` vs. `B5-StaticCAE`):** Consistently reduces DMR on asymmetric correlated c-DAGs under moderate/unsaturated contention, scaling from `-0.87 pp` (`60` jobs, `p = 0.035`) to **`-1.55 pp` (`240` jobs, `20W/4T/1L`, `p = 0.00011`)** (`Q_ScaleUp`).
 - **Channel-Normalized `P2-Hybrid`:** Eliminates the `q = 4` multi-channel regression (`5.13%` DMR, tying `P1-Core` and beating `B2` by **`-7.67 pp`**, `p = 9.03e-05`) while matching `B2` under single-channel saturation (`q = 1`).
@@ -80,9 +80,9 @@ python -m unittest discover -s tests -p "test_*.py" -v
 ```text
 ├── include/sim/          # Public C++17 headers (DAG, Engine, Schedulers, Bounds)
 ├── src/                  # Core simulator library + exp_runner CLI
-├── tests/                # 108 GoogleTests (m1..m13_tests.cpp) + 5 Python unit tests
+├── tests/                # 111 GoogleTests (m1..m13_tests.cpp) + 5 Python unit tests
 ├── analysis/             # Matplotlib/NetworkX plotting & Wilcoxon analysis
-├── results/              # 22 generated figures, CSVs, and summary_report.md
+├── results/              # 23 generated figures, CSVs, and summary_report.md
 ├── docs/                 # Technical Report & Specification Notes (M1–M13)
 ├── .github/workflows/    # GitHub Actions CI (C++17 strict + CTest + Python)
 ├── CITATION.cff          # Citation metadata
@@ -94,5 +94,6 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - [Technical Report (M1–M13 Synthesis)](docs/TECHNICAL_REPORT.md)
 - [Specification Notes (M1–M13 Decisions)](docs/SPEC_NOTES.md)
 - [Empirical Experiment Summary (Sweeps A–Q, Wilcoxon p-values)](results/summary_report.md)
+
 
 

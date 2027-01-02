@@ -72,7 +72,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m13_tests` | `P5-Energy` slack-reclaiming energy savings & tight-task big-core fallback | 2 | **Passed** |
 | `m14_tests` | `AdmissionController` isolated-bound rejection, overload shedding, config validation | 3 | **Passed** |
 | `m15_tests` | Perfetto/`chrome://tracing` JSON exporter event & error-handling tests | 2 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **108** | **108/108 Passed** |
+| `m16_tests` | DAG priority weights, weighted DMR/tardiness, `P6-Weighted` CPU & network priority | 3 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **111** | **111/111 Passed** |
 
 ---
 
@@ -243,3 +244,13 @@ etwork_history, and ranch_resolutions to esults/schedule_trace.json for intera
 2. **`S_AlphaAblation` (lpha = 0.0 .. 4.0, [fig22_alpha_ablation.png](../results/fig22_alpha_ablation.png)):**
    - Under AlwaysNetwork (CCR = 0.40), lpha = 0.0 (42.93%) edges lpha in [0.25, 4.0] (43.00%).
    - Under LocalityAware (CCR = 1.50), increasing lpha monotonically **degrades** DMR from 69.40% (lpha = 0.0) to 72.27% (lpha = 4.0, +2.87 pp), empirically confirming the Phase 3.1 producer-boosting hazard and validating lpha = 0.0 (P1-Core) as the core algorithm.
+
+---
+
+## 15. Milestone 16 Extensions (Mixed-Criticality Weights & `P6-Weighted`)
+
+Verified with **111/111 CTest tests** (24.10 sec, -Wall -Wextra -Wpedantic -Werror), **5/5** Python unittest tests, and **26,650** paired-seed runs (82 configs × 25 seeds × 13 policies; 23 figures).
+
+1. **`P6-Weighted` (T_MixedCriticality, 30% w=4, 70% w=1, [fig23_mixed_criticality.png](../results/fig23_mixed_criticality.png)):**
+   - **Substantially reduces Weighted Tardiness:** 52.1 us vs. 62.4 us (P1-Core) and 63.4 us (B2) at CCR = 0.40 (**-16.5%**); and 4,477.9 us vs. 7,263.2 us (P1-Core, **-38.4%**) and 6,723.7 us (B2, **-33.4%**) at CCR = 1.50.
+   - **Honest trade-off:** P2-Hybrid (38.63% at CCR = 0.40, 94.46% at CCR = 1.50) and B2 retain lower Weighted DMR than P6-Weighted (41.79%, 99.30%) because strict weight-biased slack division can invert job-deadline ordering under heavy contention.

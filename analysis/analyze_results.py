@@ -28,6 +28,7 @@ POLICY_ORDER = [
     "P3_TimeHybrid",
     "P4_Hetero",
     "P5_Energy",
+    "P6_Weighted",
 ]
 
 POLICY_LABELS = {
@@ -43,6 +44,7 @@ POLICY_LABELS = {
     "P3_TimeHybrid": "P3-TimeHybrid",
     "P4_Hetero": "P4-Hetero",
     "P5_Energy": "P5-Energy",
+    "P6_Weighted": "P6-Weighted",
 }
 
 COLORS = {
@@ -58,6 +60,7 @@ COLORS = {
     "P3_TimeHybrid": "#e377c2",
     "P4_Hetero": "#393b79",
     "P5_Energy": "#1b9e77",
+    "P6_Weighted": "#e7298a",
 }
 
 
@@ -374,6 +377,26 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                 )
         lines.append("")
 
+    tsub = df[df["sweep"] == "T_MixedCriticality"]
+    if not tsub.empty:
+        lines.append("## T_MixedCriticality (30% w=4, 70% w=1)")
+        lines.append("")
+        lines.append("| CCR | Policy | Unweighted DMR (%) | Weighted DMR (%) ±95% CI | Weighted Tard. (us) |")
+        lines.append("| :---: | :--- | :---: | :---: | :---: |")
+        for ccr in sorted(tsub["target_ccr"].unique()):
+            sc = tsub[tsub["target_ccr"] == ccr]
+            for pol in ["B2_GEDF_EDFNet", "B5_StaticCAE", "P1_Core_a0", "P2_Hybrid", "P6_Weighted"]:
+                sp = sc[sc["policy"] == pol]
+                if sp.empty:
+                    continue
+                lines.append(
+                    f"| {ccr} | {POLICY_LABELS[pol]} "
+                    f"| {sp['dmr'].mean() * 100.0:.2f} "
+                    f"| {sp['weighted_dmr'].mean() * 100.0:.2f} ± {ci95(sp['weighted_dmr']) * 100.0:.2f} "
+                    f"| {sp['weighted_mean_tardiness_us'].mean():.1f} |"
+                )
+        lines.append("")
+
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -646,6 +669,34 @@ def plot_alpha_ablation(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_mixed_criticality(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "T_MixedCriticality"]
+    if sub.empty:
+        return
+    pols = ["B2_GEDF_EDFNet", "B5_StaticCAE", "P1_Core_a0", "P2_Hybrid", "P6_Weighted"]
+    ccrs = sorted(sub["target_ccr"].unique())
+    fig, axes = plt.subplots(1, len(ccrs), figsize=(10.2, 4.4))
+    if len(ccrs) == 1:
+        axes = [axes]
+    x = np.arange(len(pols))
+    width = 0.36
+    for ax, ccr in zip(axes, ccrs):
+        sc = sub[sub["target_ccr"] == ccr]
+        u_m = [sc[sc["policy"] == p]["dmr"].mean() * 100.0 for p in pols]
+        w_m = [sc[sc["policy"] == p]["weighted_dmr"].mean() * 100.0 for p in pols]
+        ax.bar(x - width / 2.0, u_m, width, label="Unweighted DMR", color="#7f7f7f", alpha=0.85)
+        ax.bar(x + width / 2.0, w_m, width, label="Weighted DMR (30% w=4)", color="#e7298a", alpha=0.88)
+        ax.set_xticks(x)
+        ax.set_xticklabels([POLICY_LABELS[p] for p in pols], fontsize=7.5, rotation=15)
+        ax.set_ylabel("Deadline Miss Ratio (%)")
+        ax.set_title(f"Mixed-Criticality (CCR={ccr})")
+        ax.grid(True, axis="y", alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -700,8 +751,9 @@ def main() -> None:
     plot_scaleup(df, res_dir / "fig20_scaleup.png")
     plot_overload_admission(df, res_dir / "fig21_overload_admission.png")
     plot_alpha_ablation(df, res_dir / "fig22_alpha_ablation.png")
+    plot_mixed_criticality(df, res_dir / "fig23_mixed_criticality.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 22 figures and results/summary_report.md.")
+    print("Generated 23 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

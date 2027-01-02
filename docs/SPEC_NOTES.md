@@ -155,3 +155,8 @@ Explicitly deferred to later milestones:
 ## 16. Milestone 15 Extensions
 
 - **`write_chrome_trace_json` (`trace_export.hpp/.cpp`):** Exports CPU intervals (pid 1), network serialization intervals (pid 2), and branch-resolution instants to Perfetto-compatible JSON.
+
+## 17. Milestone 16 Extensions
+
+- **Job Weights (`DAG::set_weight`):** Positive integer `weight >= 1` (default `1`) propagated to `ReadyTaskRef`, `ReadyMessageRef`, `JobRecord`, and `SimulationMetrics` (`weighted_deadline_miss_ratio`, `weighted_mean_tardiness_us`).
+- **`P6-Weighted`:** Ranks ready tasks/messages by `(urgency_us - now_us) / w` when non-negative and `(urgency_us - now_us) * w` when negative.
