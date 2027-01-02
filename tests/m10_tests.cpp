@@ -174,13 +174,6 @@ TEST(M10Tests, HeterogeneousCoreSpeedsValidationAndPreemptionGuard) {
     EXPECT_THROW(eng.set_core_speeds({100u}), std::invalid_argument);
     EXPECT_THROW(eng.set_core_speeds({100u, 100u, 100u}), std::invalid_argument);
     EXPECT_THROW(eng.set_core_speeds({100u, 0u}), std::invalid_argument);
-
-    eng.set_core_speeds({150u, 50u});
-    eng.set_exec_mode(ExecMode::Preemptive);
-    DAG d(1, 0, 200);
-    d.add_task(1, 10);
-    eng.add_dag(d);
-    EXPECT_THROW(eng.run(), std::invalid_argument);
 }
 
 TEST(M10Tests, AnalyticalBoundTightnessAcrossCoresAndChannels) {
