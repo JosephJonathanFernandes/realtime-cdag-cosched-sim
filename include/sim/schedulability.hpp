@@ -39,4 +39,22 @@ CDAGAnalyticalBounds compute_cdag_bounds(
     std::uint32_t num_channels = 1,
     CommMode comm_mode = CommMode::AlwaysNetwork);
 
+struct MultiJobRTAResult {
+    TimeUs isolated_ub_us = 0;
+    TimeUs cpu_interference_us = 0;
+    TimeUs net_interference_us = 0;
+    TimeUs multi_job_ub_us = 0;
+    bool meets_deadline = false;
+};
+
+// Conservative multi-job response-time upper bound for `target` under interference
+// from all `interfering` DAGs sharing `num_cores` and `num_channels`.
+MultiJobRTAResult compute_multi_job_rta(
+    const DAG& target,
+    const std::vector<DAG>& interfering,
+    BitsPerSec bandwidth_bps,
+    std::uint32_t num_cores,
+    std::uint32_t num_channels = 1,
+    CommMode comm_mode = CommMode::AlwaysNetwork);
+
 }  // namespace sim

@@ -279,4 +279,36 @@ CDAGAnalyticalBounds compute_cdag_bounds(
     return bounds;
 }
 
+MultiJobRTAResult compute_multi_job_rta(
+    const DAG& target,
+    const std::vector<DAG>& interfering,
+    BitsPerSec bandwidth_bps,
+    std::uint32_t num_cores,
+    std::uint32_t num_channels,
+    CommMode comm_mode) {
+    const CDAGAnalyticalBounds tb =
+        compute_cdag_bounds(target, bandwidth_bps, num_cores, num_channels, comm_mode);
+    TimeUs sum_cpu = 0;
+    TimeUs sum_net = 0;
+    for (const DAG& other : interfering) {
+        if (other.job_id() == target.job_id()) {
+            continue;
+        }
+        const CDAGAnalyticalBounds ob =
+            compute_cdag_bounds(other, bandwidth_bps, num_cores, num_channels, comm_mode);
+        sum_cpu = checked_add(sum_cpu, ob.worst_case_cpu_volume_us, "rta sum_cpu");
+        sum_net = checked_add(sum_net, ob.worst_case_net_volume_us, "rta sum_net");
+    }
+    MultiJobRTAResult res;
+    res.isolated_ub_us = tb.isolated_comm_upper_bound_us;
+    res.cpu_interference_us = ceil_div_nonneg(sum_cpu, num_cores);
+    res.net_interference_us = ceil_div_nonneg(sum_net, num_channels);
+    res.multi_job_ub_us = checked_add(
+        res.isolated_ub_us,
+        checked_add(res.cpu_interference_us, res.net_interference_us, "rta int"),
+        "rta total");
+    res.meets_deadline = (res.multi_job_ub_us <= target.relative_deadline_us());
+    return res;
+}
+
 }  // namespace sim

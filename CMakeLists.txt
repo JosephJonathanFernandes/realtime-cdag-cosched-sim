@@ -15,6 +15,7 @@ add_library(sim_core STATIC
     src/schedulability.cpp
     src/admission.cpp
     src/trace_export.cpp
+    src/dag_io.cpp
     src/workload_generator.cpp
     src/fifo_scheduler.cpp
     src/fifo_network_scheduler.cpp
@@ -368,3 +369,21 @@ else()
 endif()
 
 gtest_discover_tests(m17_tests)
+
+add_executable(m19_tests
+    tests/m19_tests.cpp
+)
+
+target_link_libraries(m19_tests
+    PRIVATE
+        sim_core
+        GTest::gtest_main
+)
+
+if(MSVC)
+    target_compile_options(m19_tests PRIVATE /W4 /WX)
+else()
+    target_compile_options(m19_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+gtest_discover_tests(m19_tests)

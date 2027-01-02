@@ -160,17 +160,7 @@ void SimulationEngine::add_dag(const DAG& dag, const BranchOutcomeMap& branch_ou
 }
 
 SimulationResult SimulationEngine::run() {
-    bool is_heterogeneous = false;
-    for (std::uint32_t s : core_speeds_pct_) {
-        if (s != 100u) {
-            is_heterogeneous = true;
-            break;
-        }
-    }
-    if (is_heterogeneous && exec_mode_ == ExecMode::Preemptive) {
-        throw std::invalid_argument(
-            "Heterogeneous core speeds are currently supported only in ExecMode::NonPreemptive.");
-    }
+    // Heterogeneous core speeds are supported in both NonPreemptive and Preemptive modes.
 
     auto scale_exec_for_core = [&](TimeUs base_us, CoreId c) -> TimeUs {
         const std::uint32_t sp = core_speeds_pct_.at(c);
@@ -853,17 +843,26 @@ SimulationResult SimulationEngine::run() {
                 const auto vkey = std::make_pair(vref.job_id, vref.task_id);
                 TaskRecord& vrec = result.task_records.at(vkey);
                 const TimeUs elapsed = now_us - work_start_on_core[vc];
+                const std::uint32_t sp = core_speeds_pct_[vc];
+                const TimeUs completed_nominal =
+                    (sp == 100u)
+                        ? elapsed
+                        : static_cast<TimeUs>(
+                              (static_cast<std::uint64_t>(elapsed) *
+                               static_cast<std::uint64_t>(sp)) /
+                              100ULL);
 
                 cpu.preempt(vc, vref.job_id, vref.task_id, now_us);
                 running_on_core[vc] = std::nullopt;
-                remaining_exec_us[vkey] -= elapsed;
+                remaining_exec_us[vkey] =
+                    std::max<TimeUs>(1, remaining_exec_us.at(vkey) - completed_nominal);
                 ++task_generation[vkey];
                 vrec.state = TaskState::Ready;
                 scheduler_.on_task_ready(vref);
                 ++cpu_preemptions;
 
                 const auto ckey = std::make_pair(cand.job_id, cand.task_id);
-                const TimeUs c_rem = remaining_exec_us.at(ckey);
+                const TimeUs c_rem = scale_exec_for_core(remaining_exec_us.at(ckey), vc);
                 const TimeUs c_work_start = checked_add_time(
                     now_us, context_switch_us_,
                     "context-switch start for job " + std::to_string(cand.job_id) +

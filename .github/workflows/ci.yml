@@ -27,6 +27,7 @@ jobs:
             src/schedulability.cpp \
             src/admission.cpp \
             src/trace_export.cpp \
+            src/dag_io.cpp \
             src/workload_generator.cpp \
             src/fifo_scheduler.cpp \
             src/fifo_network_scheduler.cpp \
