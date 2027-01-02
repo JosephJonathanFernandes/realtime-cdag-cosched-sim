@@ -397,6 +397,26 @@ def write_summary(df: pd.DataFrame, out_path: Path) -> None:
                 )
         lines.append("")
 
+    usub = df[df["sweep"] == "U_AbortPolicy"]
+    if not usub.empty:
+        lines.append("## U_AbortPolicy (ContinueOnMiss vs. AbortOnMiss)")
+        lines.append("")
+        lines.append("| target_u | DeadlinePolicy | Policy | DMR (%) ±95% CI | Goodput (%) |")
+        lines.append("| :---: | :---: | :--- | :---: | :---: |")
+        for uval in sorted(usub["target_u"].unique()):
+            for dp in ["ContinueOnMiss", "AbortOnMiss"]:
+                sx = usub[(usub["target_u"] == uval) & (usub["deadline_policy"] == dp)]
+                for pol in ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]:
+                    sp = sx[sx["policy"] == pol]
+                    if sp.empty:
+                        continue
+                    lines.append(
+                        f"| {uval} | {dp} | {POLICY_LABELS[pol]} "
+                        f"| {sp['dmr'].mean() * 100.0:.2f} ± {ci95(sp['dmr']) * 100.0:.2f} "
+                        f"| {sp['goodput'].mean() * 100.0:.1f} |"
+                    )
+        lines.append("")
+
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -697,6 +717,32 @@ def plot_mixed_criticality(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_abort_policy(df: pd.DataFrame, out_path: Path) -> None:
+    sub = df[df["sweep"] == "U_AbortPolicy"]
+    if sub.empty:
+        return
+    pols = ["B2_GEDF_EDFNet", "P1_Core_a0", "P2_Hybrid"]
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    for dp, ls in [("ContinueOnMiss", "--"), ("AbortOnMiss", "-")]:
+        sd = sub[sub["deadline_policy"] == dp]
+        for pol in pols:
+            p = sd[sd["policy"] == pol]
+            if p.empty:
+                continue
+            gg = p.groupby("target_u")["goodput"].agg(["mean", ci95]).reset_index()
+            ax.errorbar(gg["target_u"], gg["mean"] * 100.0, yerr=gg["ci95"] * 100.0,
+                        label=f"{POLICY_LABELS[pol]} ({dp})", color=COLORS[pol],
+                        linestyle=ls, marker="o", capsize=3)
+    ax.set_xlabel("Offered CPU Utilization")
+    ax.set_ylabel("Effective Goodput (% On-Time / Offered)")
+    ax.set_title("ContinueOnMiss vs. AbortOnMiss Under Overload (CCR=0.40)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.5, ncol=2)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     res_dir = root / "results"
@@ -752,8 +798,9 @@ def main() -> None:
     plot_overload_admission(df, res_dir / "fig21_overload_admission.png")
     plot_alpha_ablation(df, res_dir / "fig22_alpha_ablation.png")
     plot_mixed_criticality(df, res_dir / "fig23_mixed_criticality.png")
+    plot_abort_policy(df, res_dir / "fig24_abort_policy.png")
     write_summary(df, res_dir / "summary_report.md")
-    print("Generated 23 figures and results/summary_report.md.")
+    print("Generated 24 figures and results/summary_report.md.")
 
 
 if __name__ == "__main__":

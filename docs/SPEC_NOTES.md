@@ -160,3 +160,7 @@ Explicitly deferred to later milestones:
 
 - **Job Weights (`DAG::set_weight`):** Positive integer `weight >= 1` (default `1`) propagated to `ReadyTaskRef`, `ReadyMessageRef`, `JobRecord`, and `SimulationMetrics` (`weighted_deadline_miss_ratio`, `weighted_mean_tardiness_us`).
 - **`P6-Weighted`:** Ranks ready tasks/messages by `(urgency_us - now_us) / w` when non-negative and `(urgency_us - now_us) * w` when negative.
+
+## 18. Milestone 17 Extensions
+
+- **`DeadlinePolicy::AbortOnMiss`:** Opt-in policy scheduling rank-5 `EventType::DeadlineCheck` at `d_k`. Unfinished jobs at `d_k` are aborted (cores released via `cpu.preempt`, remaining tasks/edges pruned, stale queue entries lazily skipped).

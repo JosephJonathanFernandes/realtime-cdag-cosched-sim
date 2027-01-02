@@ -42,6 +42,7 @@ struct SweepPoint {
     BitsPerSec sim_bandwidth_bps = 0;  // 0 = use cfg.bandwidth_bps
     bool admission_enabled = false;
     double alpha_param = -1.0;         // >= 0.0: run S_AlphaAblation with P1_Backlog(alpha)
+    DeadlinePolicy deadline_policy = DeadlinePolicy::ContinueOnMiss;
 
     SweepPoint(std::string sweep,
                WorkloadConfig c,
@@ -58,7 +59,8 @@ struct SweepPoint {
                std::string profile = "Homogeneous",
                BitsPerSec sim_bw = 0,
                bool adm = false,
-               double alpha_p = -1.0)
+               double alpha_p = -1.0,
+               DeadlinePolicy dp = DeadlinePolicy::ContinueOnMiss)
         : sweep_name(std::move(sweep)),
           cfg(std::move(c)),
           comm_mode(cm),
@@ -74,7 +76,8 @@ struct SweepPoint {
           core_profile(std::move(profile)),
           sim_bandwidth_bps(sim_bw),
           admission_enabled(adm),
-          alpha_param(alpha_p) {}
+          alpha_param(alpha_p),
+          deadline_policy(dp) {}
 };
 
 void apply_early_exec(std::vector<GeneratedJob>& jobs, double min_ratio, std::uint64_t seed) {
@@ -515,13 +518,25 @@ int main(int argc, char* argv[]) {
         c.deadline_slack_factor = (ccr < 1.0) ? 1.45 : 1.25;
         points.push_back({"T_MixedCriticality", c});
     }
+    // Sweep U: Deadline Policy (ContinueOnMiss vs. AbortOnMiss under overload)
+    for (double u : {0.85, 1.15, 1.45}) {
+        for (DeadlinePolicy dp : {DeadlinePolicy::ContinueOnMiss, DeadlinePolicy::AbortOnMiss}) {
+            WorkloadConfig c = base_cfg();
+            c.target_utilization = u;
+            c.target_ccr = 0.40;
+            c.deadline_slack_factor = 1.45;
+            points.push_back({"U_AbortPolicy", c, CommMode::AlwaysNetwork,
+                              ExecMode::NonPreemptive, 1, false, 0, 1.0, false, 3, 4,
+                              {}, "Homogeneous", 0, false, -1.0, dp});
+        }
+    }
 
     std::ofstream out(out_csv);
     if (!out) {
         std::cerr << "Failed to open output CSV: " << out_csv << "\n";
         return 1;
     }
-    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,admission_enabled,offered_jobs,admission_rate,goodput,alpha_param,policy,"
+    out << "sweep,seed,num_cores,num_channels,bandwidth_bps,target_u,target_ccr,branch_asymmetry,correlated,comm_mode,exec_mode,ctx_switch_us,actual_min_ratio,rand_branches,hybrid_threshold,core_profile,release_jitter_max,admission_enabled,offered_jobs,admission_rate,goodput,alpha_param,deadline_policy,policy,"
            "total_jobs,deadline_misses,dmr,weighted_dmr,mean_tardiness_us,weighted_mean_tardiness_us,p95_tardiness_us,p99_tardiness_us,max_obs_tardiness_us,"
            "mean_latency_us,max_obs_latency_us,makespan_us,cpu_util,net_util,"
            "mean_msg_wait_us,cpu_energy_units,net_energy_units,total_energy_units,cpu_decisions,net_decisions,branch_recomputes,cpu_preemptions,total_ctx_switch_us,wall_time_us\n";
@@ -600,6 +615,7 @@ int main(int argc, char* argv[]) {
                 eng.set_comm_mode(sp.comm_mode);
                 eng.set_exec_mode(sp.exec_mode);
                 eng.set_context_switch_us(sp.context_switch_us);
+                eng.set_deadline_policy(sp.deadline_policy);
                 if (!sp.core_speeds.empty()) {
                     eng.set_core_speeds(sp.core_speeds);
                 }
@@ -666,6 +682,7 @@ int main(int argc, char* argv[]) {
                     << admission_rate << ","
                     << goodput << ","
                     << sp.alpha_param << ","
+                    << (sp.deadline_policy == DeadlinePolicy::AbortOnMiss ? "AbortOnMiss" : "ContinueOnMiss") << ","
                     << pol_name << ","
                     << res.metrics.total_jobs << ","
                     << res.metrics.deadline_misses << ","

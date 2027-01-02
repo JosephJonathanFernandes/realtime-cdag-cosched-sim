@@ -73,7 +73,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m14_tests` | `AdmissionController` isolated-bound rejection, overload shedding, config validation | 3 | **Passed** |
 | `m15_tests` | Perfetto/`chrome://tracing` JSON exporter event & error-handling tests | 2 | **Passed** |
 | `m16_tests` | DAG priority weights, weighted DMR/tardiness, `P6-Weighted` CPU & network priority | 3 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **111** | **111/111 Passed** |
+| `m17_tests` | `DeadlinePolicy::AbortOnMiss` rank-5 `DeadlineCheck`, exact-boundary survival, core/network cleanup | 3 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **114** | **114/114 Passed** |
 
 ---
 
@@ -254,3 +255,16 @@ Verified with **111/111 CTest tests** (24.10 sec, -Wall -Wextra -Wpedantic -Werr
 1. **`P6-Weighted` (T_MixedCriticality, 30% w=4, 70% w=1, [fig23_mixed_criticality.png](../results/fig23_mixed_criticality.png)):**
    - **Substantially reduces Weighted Tardiness:** 52.1 us vs. 62.4 us (P1-Core) and 63.4 us (B2) at CCR = 0.40 (**-16.5%**); and 4,477.9 us vs. 7,263.2 us (P1-Core, **-38.4%**) and 6,723.7 us (B2, **-33.4%**) at CCR = 1.50.
    - **Honest trade-off:** P2-Hybrid (38.63% at CCR = 0.40, 94.46% at CCR = 1.50) and B2 retain lower Weighted DMR than P6-Weighted (41.79%, 99.30%) because strict weight-biased slack division can invert job-deadline ordering under heavy contention.
+
+---
+
+## 16. Milestone 17 Extensions (`DeadlinePolicy::AbortOnMiss` & `U_AbortPolicy`)
+
+Verified with **114/114 CTest tests** (16.34 sec, -Wall -Wextra -Wpedantic -Werror), **5/5** Python unittest tests, and **28,600** paired-seed runs (88 configs × 25 seeds × 13 policies; 24 figures).
+
+1. **`DeadlinePolicy::AbortOnMiss` (U_AbortPolicy, [fig24_abort_policy.png](../results/fig24_abort_policy.png)):**
+   - Adds rank-5 EventType::DeadlineCheck at d_k (after rank-2 TaskComplete, so F_k == d_k still completes on-time).
+   - **Substantially boosts Effective Goodput under moderate/high load:**
+     - At U = 0.85: P2-Hybrid improves from 59.0% to **76.5% (+17.5 pp)**, B2 from 58.6% to 75.3%, and P1-Core from 57.1% to 71.3%.
+     - At U = 1.15: P2-Hybrid improves from 14.7% to **25.2% (1.71x)**.
+     - Under severe overload (U = 1.45), pre-dispatch AdmissionController (27.1% goodput) still outperforms reactive AbortOnMiss (12.9%) because it prevents hopeless jobs from consuming any initial CPU/network capacity.
