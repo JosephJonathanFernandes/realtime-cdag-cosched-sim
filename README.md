@@ -2,25 +2,34 @@
 
 [![C++17 Build & CTest](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/JosephJonathanFernandes/realtime-cdag-cosched-sim/actions/workflows/ci.yml)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)
+![Tests](https://img.shields.io/badge/Tests-120%20GoogleTests%20%2B%205%20Python-brightgreen.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-A deterministic **C++17 discrete-event simulator** and **Python statistical analysis pipeline** for investigating real-time co-scheduling of computational tasks and network messages in **conditional Directed Acyclic Graphs (c-DAGs)** under shared-channel contention.
+A deterministic **C++17 discrete-event simulator** and **Python statistical analysis pipeline** for real-time task–message co-scheduling in **conditional Directed Acyclic Graphs (c-DAGs)** under shared-channel contention.
 
-> **Research Scope:** Independent undergraduate systems-research project. All reported metrics are empirical discrete-event simulation measurements across paired-seed synthetic workloads (`29,575` runs, `91` configurations × `25` seeds × `12` policies) — **not** formal worst-case schedulability proofs.
-
----
-
-## Key Capabilities
-
-- **Integer-Microsecond Two-Phase Engine (`TimeUs = int64_t`):** Deterministic event draining (`JobRelease` → `TaskComplete` → `MsgChannelFree` → `MsgDelivered`) with overflow-safe arithmetic and continue-on-miss tardiness accounting (`p95`, `p99`, `max_observed`).
-- **Pipelined Shared Network Channels (`q >= 1`):** Overflow-safe ceiling serialization `T_ser = ceil(M * 1e6 / B)` + independent propagation latency `L`, `CommMode::LocalityAware` (`pinned_core`), and zero-size pure precedence edges.
-- **Conditional DAGs (c-DAGs):** Conjunctive guard predicates, causal/OR-group static validation, pre-sampled paired-seed branch outcomes, deferred correlated edges, and runtime pruning.
-- **Execution & Hardware Extensions:** Opt-in `ExecMode::Preemptive` with `context_switch_us`, `actual_exec_time_us <= WCET`, heterogeneous `big.LITTLE` core speeds, and cubic CMOS energy accounting (`cpu_energy_units`, `net_energy_units`).
-- **Analytical Isolated-DAG Bounds:** Exact branch-outcome enumeration (`<= 4096` combinations) computing Graham-style isolated single-DAG lower and upper latency bounds (`schedulability.hpp`).
+> **TL;DR:** Models CPU cores (`m`), pipelined network channels (`q`), runtime conditional branching/pruning, heterogeneous `big.LITTLE` speeds, cubic CMOS energy, overload admission control, and deadline-abort policies — evaluated across **29,575** paired-seed runs (`91` configs × `25` seeds × `13` policies) with **120** C++ GoogleTests (`-Wall -Wextra -Wpedantic -Werror`) and **5** Python unit tests.
 
 ---
 
-## Implemented Scheduling Policies
+## Visual Highlights
+
+| Conditional DAG Model | CPU & Network Co-Schedule | Overload Mitigation |
+| :---: | :---: | :---: |
+| ![c-DAG Topology](results/fig6_cdag_topology.png) | ![Gantt Comparison](results/fig5_gantt_comparison.png) | ![Overload Mitigation](results/fig25_combined_overload.png) |
+
+---
+
+## Key Engineering & Research Highlights
+
+- **Deterministic Integer-Microsecond Engine (`TimeUs = int64_t`):** Two-phase event draining (`JobRelease` → `TaskComplete` → `MsgChannelFree` → `MsgDelivered` → `DeadlineCheck`) with overflow-safe arithmetic and zero floating-point timestamps.
+- **Branch-Adaptive Co-Scheduling (`P1-Core` vs. `B5-StaticCAE`):** Dynamically recomputes active-subgraph urgencies on branch resolution using `O(log N)` versioned heaps — reducing DMR by **`-1.55 pp` (`20W/4T/1L`, `p = 0.00011`)** at `240` jobs (`Q_ScaleUp`).
+- **Channel-Normalized `P2-Hybrid`:** Switches between dynamic `LST^dyn`/`LMS^dyn` and job-level `d_k` with hysteresis (`4 * q`), beating `B2` by **`-7.67 pp` (`p = 9.03e-05`)** at `q = 4` channels while matching `B2` under single-channel saturation.
+- **Overload Protection (`AdmissionController` & `AbortOnMiss`):** Pre-dispatch admission shedding achieves **`0.00%` admitted DMR** and **`2.4x–3.9x` higher effective goodput** at `U = 1.45`; `AbortOnMiss` boosts `P2-Hybrid` goodput by **`+17.5 pp`** at `U = 0.85`.
+- **Hardware & System Realism:** Supports `ExecMode::Preemptive` with `context_switch_us`, `CommMode::LocalityAware`, heterogeneous `big.LITTLE` cores (both `NonPreemptive` and `Preemptive`), cubic CMOS energy accounting, multi-hop `Edge::hop_count` switch delays, isolated & multi-job RTA bounds, portable `dag_io` benchmark loading, and **Perfetto / `chrome://tracing` JSON** export (`results/schedule_trace.json`).
+
+---
+
+## Implemented Scheduling Policies (`13`)
 
 | Policy | CPU Priority | Network Priority | Key Feature |
 | :--- | :--- | :--- | :--- |
@@ -35,14 +44,7 @@ A deterministic **C++17 discrete-event simulator** and **Python statistical anal
 | `P3_TimeHybrid` | `LST^dyn` / `d_k` | `LMS^dyn` / `d_k` | Backlog-time (`us/ch`) hysteresis |
 | `P4_Hetero` | `LST^dyn` + `select_core` | Dynamic `LMS^dyn(e)` | Work-conserving `big.LITTLE` dispatch |
 | `P5_Energy` | `LST^dyn` + `select_core` | Dynamic `LMS^dyn(e)` | Slack-reclaiming energy minimization |
-
----
-
-## Key Empirical Highlights (`29,575` Paired-Seed Runs)
-
-- **Branch Adaptation (`P1-Core` vs. `B5-StaticCAE`):** Consistently reduces DMR on asymmetric correlated c-DAGs under moderate/unsaturated contention, scaling from `-0.87 pp` (`60` jobs, `p = 0.035`) to **`-1.55 pp` (`240` jobs, `20W/4T/1L`, `p = 0.00011`)** (`Q_ScaleUp`).
-- **Channel-Normalized `P2-Hybrid`:** Eliminates the `q = 4` multi-channel regression (`5.13%` DMR, tying `P1-Core` and beating `B2` by **`-7.67 pp`**, `p = 9.03e-05`) while matching `B2` under single-channel saturation (`q = 1`).
-- **Energy–Deadline Pareto (`P5-Energy`):** Cuts `big.LITTLE` total energy by **8.5%** (`CCR = 0.40`, `+3.20 pp` DMR) and **16.2%** (`CCR = 1.50`, `+0.20 pp` DMR) vs. `P1-Core`.
+| `P6_Weighted` | `(LST^dyn - t) / w` | `(LMS^dyn - t) / w` | Mixed-criticality weight scaling |
 
 ---
 
@@ -78,12 +80,12 @@ python -m unittest discover -s tests -p "test_*.py" -v
 ## Repository Structure
 
 ```text
-├── include/sim/          # Public C++17 headers (DAG, Engine, Schedulers, Bounds)
+├── include/sim/          # Public C++17 headers (DAG, Engine, Schedulers, Bounds, Admission, I/O)
 ├── src/                  # Core simulator library + exp_runner CLI
-├── tests/                # 120 GoogleTests (m1..m13_tests.cpp) + 5 Python unit tests
-├── analysis/             # Matplotlib/NetworkX plotting & Wilcoxon analysis
-├── results/              # 26 generated figures, CSVs, and summary_report.md
-├── docs/                 # Technical Report & Specification Notes (M1–M13)
+├── tests/                # 120 GoogleTests (m1..m20_tests.cpp) + 5 Python unit tests
+├── analysis/             # Matplotlib/NetworkX plotting & paired Wilcoxon analysis
+├── results/              # 26 generated figures, CSVs, Perfetto JSON trace, summary_report.md
+├── docs/                 # Technical Report & Specification Notes (M1–M20)
 ├── .github/workflows/    # GitHub Actions CI (C++17 strict + CTest + Python)
 ├── CITATION.cff          # Citation metadata
 └── LICENSE               # MIT License
@@ -91,13 +93,6 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 ## Documentation
 
-- [Technical Report (M1–M13 Synthesis)](docs/TECHNICAL_REPORT.md)
-- [Specification Notes (M1–M13 Decisions)](docs/SPEC_NOTES.md)
-- [Empirical Experiment Summary (Sweeps A–Q, Wilcoxon p-values)](results/summary_report.md)
-
-
-
-
-
-
-
+- [Technical Report (M1–M20 Synthesis)](docs/TECHNICAL_REPORT.md)
+- [Specification Notes (M1–M20 Decisions)](docs/SPEC_NOTES.md)
+- [Empirical Experiment Summary (Sweeps A–V, Wilcoxon p-values)](results/summary_report.md)
