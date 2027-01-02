@@ -80,7 +80,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 ```text
 ├── include/sim/          # Public C++17 headers (DAG, Engine, Schedulers, Bounds)
 ├── src/                  # Core simulator library + exp_runner CLI
-├── tests/                # 114 GoogleTests (m1..m13_tests.cpp) + 5 Python unit tests
+├── tests/                # 118 GoogleTests (m1..m13_tests.cpp) + 5 Python unit tests
 ├── analysis/             # Matplotlib/NetworkX plotting & Wilcoxon analysis
 ├── results/              # 26 generated figures, CSVs, and summary_report.md
 ├── docs/                 # Technical Report & Specification Notes (M1–M13)
@@ -94,6 +94,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - [Technical Report (M1–M13 Synthesis)](docs/TECHNICAL_REPORT.md)
 - [Specification Notes (M1–M13 Decisions)](docs/SPEC_NOTES.md)
 - [Empirical Experiment Summary (Sweeps A–Q, Wilcoxon p-values)](results/summary_report.md)
+
 
 
 

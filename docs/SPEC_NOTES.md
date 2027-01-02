@@ -164,3 +164,9 @@ Explicitly deferred to later milestones:
 ## 18. Milestone 17 Extensions
 
 - **`DeadlinePolicy::AbortOnMiss`:** Opt-in policy scheduling rank-5 `EventType::DeadlineCheck` at `d_k`. Unfinished jobs at `d_k` are aborted (cores released via `cpu.preempt`, remaining tasks/edges pruned, stale queue entries lazily skipped).
+
+## 19. Milestone 19 Extensions
+
+- **`dag_io`:** Portable `TASK <id> <exec_us>` / `EDGE <src> <dst> <bits> <prop_us>` loader/saver.
+- **Preemptive Heterogeneous Cores:** Speed-scaled preemption deducts `floor(elapsed * speed_pct / 100)` nominal work.
+- **Multi-Job RTA:** `compute_multi_job_rta` adds `ceil(sum_cpu / m) + ceil(sum_net / q)` interference to `isolated_comm_upper_bound_us`.

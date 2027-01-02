@@ -74,7 +74,8 @@ Twelve peer-reviewed/archival publications informed our model and novelty bounda
 | `m15_tests` | Perfetto/`chrome://tracing` JSON exporter event & error-handling tests | 2 | **Passed** |
 | `m16_tests` | DAG priority weights, weighted DMR/tardiness, `P6-Weighted` CPU & network priority | 3 | **Passed** |
 | `m17_tests` | `DeadlinePolicy::AbortOnMiss` rank-5 `DeadlineCheck`, exact-boundary survival, core/network cleanup | 3 | **Passed** |
-| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **114** | **114/114 Passed** |
+| `m19_tests` | Benchmark `dag_io` round-trip, preemptive heterogeneous speed-scaling, multi-job RTA bound | 4 | **Passed** |
+| **Total** | `ctest --test-dir build --output-on-failure` (`-Wall -Wextra -Wpedantic -Werror`) | **118** | **118/118 Passed** |
 
 ---
 
@@ -275,3 +276,13 @@ Verified with **114/114 CTest tests** (16.34 sec, -Wall -Wextra -Wpedantic -Werr
 
 - **`V_CombinedOverload` ([fig25_combined_overload.png](../results/fig25_combined_overload.png)):** Compares `Baseline`, `AbortOnMiss Only`, `Admission Only`, and `Admission + AbortOnMiss` across `U = 0.85, 1.15, 1.45` (`29,575` total runs across `91` configs).
 - **Overhead vs. DMR Frontier ([fig26_overhead_frontier.png](../results/fig26_overhead_frontier.png)):** Visualizes wall-clock overhead vs. DMR across all 13 policies at `CCR = 0.40`.
+
+---
+
+## 18. Milestone 19 Extensions (`dag_io`, Preemptive Heterogeneous Cores & Multi-Job RTA)
+
+Verified with **118/118 CTest tests** (19.19 sec, -Wall -Wextra -Wpedantic -Werror) and **5/5** Python unittest tests.
+
+- **Benchmark File I/O (`include/sim/dag_io.hpp`, `src/dag_io.cpp`):** Portable `TASK` / `EDGE` text format for importing external DAGs.
+- **Preemptive Heterogeneous Cores (`src/simulation_engine.cpp`):** Tracks nominal work completed on core `c` as `floor(elapsed * speed_pct / 100)` upon preemption and scales remaining work on resume.
+- **Multi-Job RTA (`compute_multi_job_rta`):** Extends `compute_cdag_bounds` with interfering CPU/network volume bounds across concurrent DAGs.
