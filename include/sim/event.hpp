@@ -12,7 +12,8 @@ enum class EventType : std::uint8_t {
     JobRelease = 1,
     TaskComplete = 2,
     MsgChannelFree = 3,
-    MsgDelivered = 4
+    MsgDelivered = 4,
+    DeadlineCheck = 5
 };
 
 struct Event {

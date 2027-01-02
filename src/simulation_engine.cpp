@@ -219,6 +219,7 @@ SimulationResult SimulationEngine::run() {
     std::map<JobId, std::vector<Edge>> deferred_edges;
     std::map<JobId, std::set<TaskId>> job_pruned_tasks;
     std::map<JobId, std::set<std::pair<TaskId, TaskId>>> job_pruned_edges;
+    std::set<JobId> aborted_job_set;
     std::uint64_t next_task_enqueue_seq = 0;
     std::uint64_t next_msg_enqueue_seq = 0;
     std::size_t cpu_decisions = 0;
@@ -271,6 +272,10 @@ SimulationResult SimulationEngine::run() {
             }
         }
         eq.push(Event{dag.release_time_us(), EventType::JobRelease, job_id, 0, 0, 0, 0, 0, 0});
+        if (deadline_policy_ == DeadlinePolicy::AbortOnMiss) {
+            eq.push(Event{dag.absolute_deadline_us(), EventType::DeadlineCheck,
+                          job_id, 0, 0, 0, 0, 0, 0});
+        }
     }
 
     auto finalize_job_if_done = [&](JobId job_id) {
@@ -463,6 +468,9 @@ SimulationResult SimulationEngine::run() {
                     }
                 }
             } else if (ev.type == EventType::TaskComplete) {
+                if (aborted_job_set.find(ev.job_id) != aborted_job_set.end()) {
+                    continue;
+                }
                 cpu.release(ev.core_id, ev.job_id, ev.task_id, now_us);
                 running_on_core[ev.core_id] = std::nullopt;
                 const auto key = std::make_pair(ev.job_id, ev.task_id);
@@ -631,6 +639,9 @@ SimulationResult SimulationEngine::run() {
                 if (!network_enabled_) {
                     throw std::logic_error("MsgDelivered event in CPU-only mode.");
                 }
+                if (aborted_job_set.find(ev.job_id) != aborted_job_set.end()) {
+                    continue;
+                }
                 const MessageKey mkey{ev.job_id, ev.task_id, ev.dst_task_id};
                 MessageRecord& mrec = result.message_records.at(mkey);
                 if (mrec.pruned) {
@@ -662,6 +673,44 @@ SimulationResult SimulationEngine::run() {
                 } else {
                     try_mark_ready_conditional(ev.job_id, ev.dst_task_id, now_us);
                 }
+            } else if (ev.type == EventType::DeadlineCheck) {
+                JobRecord& jrec = result.job_records.at(ev.job_id);
+                if (!jrec.completed &&
+                    aborted_job_set.find(ev.job_id) == aborted_job_set.end()) {
+                    aborted_job_set.insert(ev.job_id);
+                    jrec.aborted = true;
+                    jrec.missed_deadline = true;
+                    jrec.completed = true;
+                    jrec.completion_time_us = now_us;
+                    jrec.tardiness_us = 0;
+
+                    for (CoreId c = 0; c < num_cores_; ++c) {
+                        if (running_on_core[c].has_value() &&
+                            running_on_core[c]->job_id == ev.job_id) {
+                            cpu.preempt(c, ev.job_id, running_on_core[c]->task_id, now_us);
+                            running_on_core[c].reset();
+                        }
+                    }
+                    const DAG& dag = dags_.at(ev.job_id);
+                    for (const Task& t : dag.tasks()) {
+                        TaskRecord& trec = result.task_records.at({ev.job_id, t.id});
+                        if (trec.state == TaskState::Pending ||
+                            trec.state == TaskState::Ready ||
+                            trec.state == TaskState::Running) {
+                            trec.state = TaskState::Pruned;
+                        }
+                    }
+                    remaining_job_tasks[ev.job_id] = 0;
+                    for (const Edge& e : dag.edges()) {
+                        const MessageKey mkey{ev.job_id, e.src, e.dst};
+                        if (edge_status.at(mkey) != EdgeStatus::Delivered) {
+                            edge_status[mkey] = EdgeStatus::Pruned;
+                            if (network_enabled_) {
+                                result.message_records.at(mkey).pruned = true;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -691,6 +740,9 @@ SimulationResult SimulationEngine::run() {
                 break;
             }
             const ReadyTaskRef ref = *maybe_task;
+            if (aborted_job_set.find(ref.job_id) != aborted_job_set.end()) {
+                continue;
+            }
             const DAG& dag = dags_.at(ref.job_id);
             const Task& task = dag.task(ref.task_id);
 
@@ -846,9 +898,12 @@ SimulationResult SimulationEngine::run() {
                 if (!maybe_ch.has_value() || !maybe_msg.has_value()) {
                     break;
                 }
+                const ReadyMessageRef mref = *maybe_msg;
+                if (aborted_job_set.find(mref.job_id) != aborted_job_set.end()) {
+                    continue;
+                }
                 ++net_decisions;
                 const ChannelId ch_id = *maybe_ch;
-                const ReadyMessageRef mref = *maybe_msg;
                 const MessageKey mkey{mref.job_id, mref.src_task_id, mref.dst_task_id};
                 MessageRecord& mrec = result.message_records.at(mkey);
                 if (mrec.pruned) {
@@ -966,6 +1021,9 @@ SimulationResult SimulationEngine::run() {
             if (jrec.missed_deadline) {
                 ++metrics.deadline_misses;
                 weighted_miss_sum += w;
+            }
+            if (jrec.aborted) {
+                ++metrics.aborted_jobs;
             }
         }
     }

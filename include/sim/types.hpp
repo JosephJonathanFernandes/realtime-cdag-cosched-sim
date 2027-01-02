@@ -76,6 +76,11 @@ enum class ExecMode : std::uint8_t {
     Preemptive = 1
 };
 
+enum class DeadlinePolicy : std::uint8_t {
+    ContinueOnMiss = 0,
+    AbortOnMiss = 1
+};
+
 struct Task {
     TaskId id = 0;
     TimeUs exec_time_us = 0;

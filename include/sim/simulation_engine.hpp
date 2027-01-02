@@ -100,6 +100,7 @@ struct JobRecord {
     std::uint32_t weight = 1;
     bool completed = false;
     bool missed_deadline = false;
+    bool aborted = false;
 };
 
 // Aggregate empirical metrics from a simulation run.
@@ -109,6 +110,7 @@ struct SimulationMetrics {
     std::size_t total_jobs = 0;
     std::size_t completed_jobs = 0;
     std::size_t deadline_misses = 0;
+    std::size_t aborted_jobs = 0;
     double deadline_miss_ratio = 0.0;
     double mean_tardiness_us = 0.0;
     double weighted_deadline_miss_ratio = 0.0;
@@ -170,6 +172,10 @@ public:
     void set_context_switch_us(TimeUs overhead_us);
     TimeUs context_switch_us() const { return context_switch_us_; }
 
+    // Selects ContinueOnMiss (default) or AbortOnMiss (aborts unfinished jobs at d_k).
+    void set_deadline_policy(DeadlinePolicy policy) { deadline_policy_ = policy; }
+    DeadlinePolicy deadline_policy() const { return deadline_policy_; }
+
     // Configures per-core relative speed percentages (100 = nominal speed).
     // Requires speeds_pct.size() == num_cores and every entry > 0.
     // Heterogeneous speeds (any entry != 100) are supported in NonPreemptive mode.
@@ -197,6 +203,7 @@ private:
     CommMode comm_mode_ = CommMode::AlwaysNetwork;
     ExecMode exec_mode_ = ExecMode::NonPreemptive;
     TimeUs context_switch_us_ = 0;
+    DeadlinePolicy deadline_policy_ = DeadlinePolicy::ContinueOnMiss;
     std::vector<std::uint32_t> core_speeds_pct_;
     ConditionalBranchManager branch_mgr_;
     std::map<JobId, DAG> dags_;
