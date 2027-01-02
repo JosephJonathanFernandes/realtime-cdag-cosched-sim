@@ -1102,4 +1102,138 @@ std::optional<CoreId> EnergyAwareCPUScheduler::select_core(
     return std::nullopt;
 }
 
+// ============================================================================
+// P6-Weighted: Criticality/Weight-Aware Branch-Adaptive Co-Scheduler
+// ============================================================================
+
+namespace {
+
+double weighted_urgency_key(TimeUs urgency_us, TimeUs now_us, std::uint32_t weight) {
+    const double w = static_cast<double>(weight > 0 ? weight : 1u);
+    const double slack = static_cast<double>(urgency_us - now_us);
+    return (slack >= 0.0) ? (slack / w) : (slack * w);
+}
+
+}  // namespace
+
+WeightedBranchAdaptiveCPUScheduler::WeightedBranchAdaptiveCPUScheduler(
+    BranchAdaptiveSharedState* shared)
+    : state_(shared ? shared : &owned_state_) {}
+
+void WeightedBranchAdaptiveCPUScheduler::reset() {
+    if (state_ == &owned_state_) {
+        owned_state_.reset();
+    } else {
+        state_->reset();
+    }
+    ready_.clear();
+}
+
+void WeightedBranchAdaptiveCPUScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                           CommMode cm) {
+    state_->register_job(dag, bw, cm);
+}
+
+void WeightedBranchAdaptiveCPUScheduler::on_branch_resolved(
+    JobId job_id, const DAG& dag, BitsPerSec bw,
+    const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+}
+
+double WeightedBranchAdaptiveCPUScheduler::dispatch_key(const ReadyTaskRef& ref,
+                                                        TimeUs now_us) const {
+    const TimeUs lst = state_->table(ref.job_id).tasks.at(ref.task_id).lst_us;
+    return weighted_urgency_key(lst, now_us, ref.job_weight);
+}
+
+void WeightedBranchAdaptiveCPUScheduler::on_task_ready(const ReadyTaskRef& task) {
+    ready_.push_back(task);
+}
+
+bool WeightedBranchAdaptiveCPUScheduler::has_ready_tasks() const { return !ready_.empty(); }
+
+std::optional<ReadyTaskRef> WeightedBranchAdaptiveCPUScheduler::select_next_task(
+    TimeUs now_us) {
+    return pop_best(ready_, [this, now_us](const ReadyTaskRef& a, const ReadyTaskRef& b) {
+        const double ka = dispatch_key(a, now_us);
+        const double kb = dispatch_key(b, now_us);
+        if (ka != kb) {
+            return ka < kb;
+        }
+        return task_tie_break_less(a, b);
+    });
+}
+
+bool WeightedBranchAdaptiveCPUScheduler::is_higher_priority(
+    const ReadyTaskRef& candidate,
+    const ReadyTaskRef& running) const {
+    return dispatch_key(candidate, 0) < dispatch_key(running, 0);
+}
+
+WeightedBranchAdaptiveNetworkScheduler::WeightedBranchAdaptiveNetworkScheduler(
+    BranchAdaptiveSharedState* shared)
+    : state_(shared ? shared : &owned_state_) {}
+
+void WeightedBranchAdaptiveNetworkScheduler::reset() {
+    if (state_ == &owned_state_) {
+        owned_state_.reset();
+    } else {
+        state_->reset();
+    }
+    active_.clear();
+}
+
+void WeightedBranchAdaptiveNetworkScheduler::on_job_registered(const DAG& dag, BitsPerSec bw,
+                                                               CommMode cm) {
+    state_->register_job(dag, bw, cm);
+}
+
+void WeightedBranchAdaptiveNetworkScheduler::on_branch_resolved(
+    JobId job_id, const DAG& dag, BitsPerSec bw,
+    const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+    const std::set<TaskId>& pruned_tasks,
+    CommMode cm) {
+    state_->update_on_branch(job_id, dag, bw, pruned_edges, pruned_tasks, cm);
+}
+
+double WeightedBranchAdaptiveNetworkScheduler::dispatch_key(const ReadyMessageRef& msg,
+                                                            TimeUs now_us) const {
+    const TimeUs lms =
+        state_->table(msg.job_id).edges.at({msg.src_task_id, msg.dst_task_id}).lms_us;
+    return weighted_urgency_key(lms, now_us, msg.job_weight);
+}
+
+void WeightedBranchAdaptiveNetworkScheduler::on_message_ready(const ReadyMessageRef& msg) {
+    active_[msg_key(msg)] = msg;
+}
+
+bool WeightedBranchAdaptiveNetworkScheduler::has_ready_messages() const {
+    return !active_.empty();
+}
+
+std::vector<ReadyMessageRef> WeightedBranchAdaptiveNetworkScheduler::pending_messages() const {
+    return active_to_vec(active_);
+}
+
+std::optional<ReadyMessageRef> WeightedBranchAdaptiveNetworkScheduler::select_next_message(
+    TimeUs now_us) {
+    if (active_.empty()) {
+        return std::nullopt;
+    }
+    auto best_it = active_.begin();
+    double best_k = dispatch_key(best_it->second, now_us);
+    for (auto it = std::next(active_.begin()); it != active_.end(); ++it) {
+        const double k = dispatch_key(it->second, now_us);
+        if (k < best_k || (k == best_k && msg_tie_break_less(it->second, best_it->second))) {
+            best_it = it;
+            best_k = k;
+        }
+    }
+    ReadyMessageRef chosen = best_it->second;
+    active_.erase(best_it);
+    return chosen;
+}
+
 }  // namespace sim

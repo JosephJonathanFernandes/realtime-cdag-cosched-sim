@@ -47,6 +47,8 @@ public:
     JobId job_id() const { return job_id_; }
     TimeUs release_time_us() const { return release_time_us_; }
     TimeUs relative_deadline_us() const { return relative_deadline_us_; }
+    std::uint32_t weight() const { return weight_; }
+    void set_weight(std::uint32_t w);
 
     // Returns absolute deadline d_k = release_time_us_ + relative_deadline_us_.
     // Throws std::invalid_argument if inputs are negative/non-positive and
@@ -89,6 +91,7 @@ private:
     JobId job_id_ = 0;
     TimeUs release_time_us_ = 0;
     TimeUs relative_deadline_us_ = 0;
+    std::uint32_t weight_ = 1;
 
     std::vector<Task> tasks_;
     std::vector<Edge> edges_;

@@ -22,6 +22,7 @@ struct ReadyMessageRef {
     TimeUs job_deadline_us = 0;
     TimeUs ready_time_us = 0;
     std::uint64_t enqueue_seq = 0;
+    std::uint32_t job_weight = 1;
 };
 
 class INetworkScheduler {

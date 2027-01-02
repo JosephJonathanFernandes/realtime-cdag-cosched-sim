@@ -97,6 +97,7 @@ struct JobRecord {
     TimeUs tardiness_us = 0;
     std::size_t active_tasks = 0;
     std::size_t pruned_tasks = 0;
+    std::uint32_t weight = 1;
     bool completed = false;
     bool missed_deadline = false;
 };
@@ -110,6 +111,8 @@ struct SimulationMetrics {
     std::size_t deadline_misses = 0;
     double deadline_miss_ratio = 0.0;
     double mean_tardiness_us = 0.0;
+    double weighted_deadline_miss_ratio = 0.0;
+    double weighted_mean_tardiness_us = 0.0;
     TimeUs max_observed_tardiness_us = 0;
     TimeUs p95_tardiness_us = 0;
     TimeUs p99_tardiness_us = 0;

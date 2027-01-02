@@ -97,6 +97,13 @@ DAG::DAG(JobId job_id, TimeUs release_time_us)
               ? (std::numeric_limits<TimeUs>::max() - release_time_us)
               : 1) {}
 
+void DAG::set_weight(std::uint32_t w) {
+    if (w == 0) {
+        throw std::invalid_argument("DAG::set_weight: weight must be >= 1.");
+    }
+    weight_ = w;
+}
+
 TimeUs DAG::absolute_deadline_us() const {
     if (release_time_us_ < 0) {
         throw std::invalid_argument(

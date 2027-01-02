@@ -245,6 +245,7 @@ SimulationResult SimulationEngine::run() {
             0,
             0,
             0,
+            dag.weight(),
             false,
             false
         };
@@ -302,7 +303,8 @@ SimulationResult SimulationEngine::run() {
         rec.ready_time_us = now_us;
         const TimeUs job_deadline = result.job_records.at(job_id).absolute_deadline_us;
         scheduler_.on_task_ready(
-            ReadyTaskRef{job_id, task_id, job_deadline, now_us, next_task_enqueue_seq++});
+            ReadyTaskRef{job_id, task_id, job_deadline, now_us, next_task_enqueue_seq++,
+                         dags_.at(job_id).weight()});
     };
 
     auto is_conditional_task_ready = [&](JobId job_id, TaskId task_id) -> bool {
@@ -415,7 +417,8 @@ SimulationResult SimulationEngine::run() {
                     result.job_records.at(job_id).absolute_deadline_us;
                 net_scheduler_->on_message_ready(ReadyMessageRef{
                     job_id, e.src, e.dst, e.message_size_bits,
-                    e.prop_latency_us, job_deadline, now_us, next_msg_enqueue_seq++});
+                    e.prop_latency_us, job_deadline, now_us, next_msg_enqueue_seq++,
+                    dags_.at(job_id).weight()});
             }
         }
     };
@@ -943,6 +946,9 @@ SimulationResult SimulationEngine::run() {
     SimulationMetrics metrics;
     metrics.total_jobs = result.job_records.size();
     long double tardiness_sum = 0.0L;
+    long double weight_sum = 0.0L;
+    long double weighted_miss_sum = 0.0L;
+    long double weighted_tard_sum = 0.0L;
     std::vector<TimeUs> completed_tardiness;
     completed_tardiness.reserve(metrics.total_jobs);
     for (const auto& kv : result.job_records) {
@@ -951,11 +957,15 @@ SimulationResult SimulationEngine::run() {
             ++metrics.completed_jobs;
             completed_tardiness.push_back(jrec.tardiness_us);
             tardiness_sum += static_cast<long double>(jrec.tardiness_us);
+            const long double w = static_cast<long double>(jrec.weight);
+            weight_sum += w;
+            weighted_tard_sum += w * static_cast<long double>(jrec.tardiness_us);
             if (jrec.tardiness_us > metrics.max_observed_tardiness_us) {
                 metrics.max_observed_tardiness_us = jrec.tardiness_us;
             }
             if (jrec.missed_deadline) {
                 ++metrics.deadline_misses;
+                weighted_miss_sum += w;
             }
         }
     }
@@ -976,6 +986,12 @@ SimulationResult SimulationEngine::run() {
         metrics.mean_tardiness_us =
             static_cast<double>(tardiness_sum /
                                 static_cast<long double>(metrics.completed_jobs));
+    }
+    if (weight_sum > 0.0L) {
+        metrics.weighted_deadline_miss_ratio =
+            static_cast<double>(weighted_miss_sum / weight_sum);
+        metrics.weighted_mean_tardiness_us =
+            static_cast<double>(weighted_tard_sum / weight_sum);
     }
     metrics.cpu_schedule_decisions = cpu_decisions;
     metrics.net_schedule_decisions = net_decisions;

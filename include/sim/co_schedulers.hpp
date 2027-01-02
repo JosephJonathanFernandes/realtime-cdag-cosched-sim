@@ -449,4 +449,61 @@ public:
         TimeUs now_us) const override;
 };
 
+// P6-Weighted: Criticality/Weight-Aware Branch-Adaptive Co-Scheduler.
+// Scales urgency slack by job_weight (higher weight = smaller dispatch key).
+class WeightedBranchAdaptiveCPUScheduler : public ICPUScheduler {
+public:
+    explicit WeightedBranchAdaptiveCPUScheduler(BranchAdaptiveSharedState* shared = nullptr);
+
+    double dispatch_key(const ReadyTaskRef& ref, TimeUs now_us) const;
+
+    void reset() override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
+    void on_branch_resolved(
+        JobId job_id,
+        const DAG& dag,
+        BitsPerSec bandwidth_bps,
+        const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+        const std::set<TaskId>& pruned_tasks,
+        CommMode comm_mode = CommMode::AlwaysNetwork) override;
+    void on_task_ready(const ReadyTaskRef& task) override;
+    bool has_ready_tasks() const override;
+    std::optional<ReadyTaskRef> select_next_task(TimeUs now_us) override;
+    bool is_higher_priority(const ReadyTaskRef& candidate,
+                            const ReadyTaskRef& running) const override;
+
+private:
+    BranchAdaptiveSharedState owned_state_;
+    BranchAdaptiveSharedState* state_ = nullptr;
+    std::vector<ReadyTaskRef> ready_;
+};
+
+class WeightedBranchAdaptiveNetworkScheduler : public INetworkScheduler {
+public:
+    explicit WeightedBranchAdaptiveNetworkScheduler(BranchAdaptiveSharedState* shared = nullptr);
+
+    double dispatch_key(const ReadyMessageRef& msg, TimeUs now_us) const;
+
+    void reset() override;
+    void on_job_registered(const DAG& dag, BitsPerSec bandwidth_bps,
+                           CommMode comm_mode = CommMode::AlwaysNetwork) override;
+    void on_branch_resolved(
+        JobId job_id,
+        const DAG& dag,
+        BitsPerSec bandwidth_bps,
+        const std::set<std::pair<TaskId, TaskId>>& pruned_edges,
+        const std::set<TaskId>& pruned_tasks,
+        CommMode comm_mode = CommMode::AlwaysNetwork) override;
+    void on_message_ready(const ReadyMessageRef& msg) override;
+    bool has_ready_messages() const override;
+    std::optional<ReadyMessageRef> select_next_message(TimeUs now_us) override;
+    std::vector<ReadyMessageRef> pending_messages() const override;
+
+private:
+    BranchAdaptiveSharedState owned_state_;
+    BranchAdaptiveSharedState* state_ = nullptr;
+    std::map<std::tuple<JobId, TaskId, TaskId>, ReadyMessageRef> active_;
+};
+
 }  // namespace sim
